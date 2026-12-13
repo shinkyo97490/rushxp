@@ -14,6 +14,8 @@ async function load(tag: string) {
     where: { tag: { equals: decodeURIComponent(tag), mode: "insensitive" } },
     include: {
       staff: { include: { user: { select: { pseudo: true } } } },
+      successor: { select: { name: true, tag: true } },
+      predecessors: { select: { name: true, tag: true, closedAt: true } },
       members: { where: { leftAt: null }, select: { userId: true } },
       rosters: {
         orderBy: [{ game: "asc" }, { createdAt: "asc" }],
@@ -39,7 +41,7 @@ export default async function StructurePage({ params, searchParams }: Params) {
   const isStaff = !!viewer && s.staff.some((x) => x.userId === viewer.id);
   const isMember = !!viewer && s.members.some((m) => m.userId === viewer.id);
   // Une structure n'est publique qu'après vérification RushXP.
-  if (s.status !== "VERIFIED" && !isStaff && !isMember && viewer?.role !== "admin" && viewer?.role !== "arbitre") notFound();
+  if (s.status !== "VERIFIED" && !(s.status === "CLOSED" && s.verifiedAt) && !isStaff && !isMember && viewer?.role !== "admin" && viewer?.role !== "arbitre") notFound();
   const tab = t === "rosters" || t === "historique" ? t : "apercu";
   const games = [...new Set(s.rosters.map((r) => r.game))].map((g) => getGame(g)!).filter(Boolean);
   const players = new Set(s.rosters.flatMap((r) => r.members.map((m) => m.userId))).size;
@@ -54,10 +56,23 @@ export default async function StructurePage({ params, searchParams }: Params) {
           <div className="hero-pattern absolute inset-0" />
         </div>
         <div className="container-rx relative -mt-16 flex flex-wrap items-end gap-5 pb-5">
-          <div className="clip-corner grid h-[120px] w-[120px] flex-none place-items-center border-2 border-orange bg-bg font-display text-4xl font-extrabold">{s.tag}</div>
+          {s.logoUrl ? (
+            <div className="clip-corner relative h-[120px] w-[120px] flex-none overflow-hidden border-2 border-orange bg-bg">
+              <Image src={s.logoUrl} alt={`Logo ${s.name}`} fill sizes="120px" className="object-cover" unoptimized />
+            </div>
+          ) : (
+            <div className="clip-corner grid h-[120px] w-[120px] flex-none place-items-center border-2 border-orange bg-bg font-display text-4xl font-extrabold">{s.tag}</div>
+          )}
           <div className="min-w-0 flex-[1_1_320px]">
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
-              {s.status === "VERIFIED" ? <span className="badge text-orange">✓ Structure vérifiée</span> : <span className="badge text-silver">En vérification · visible par la structure uniquement</span>}
+              {s.status === "CLOSED" ? (
+                <span className="badge text-silver">Fermée{s.closedAt ? ` le ${fmt(s.closedAt)}` : ""}</span>
+              ) : s.status === "VERIFIED" ? (
+                <span className="badge text-orange">✓ Structure vérifiée</span>
+              ) : (
+                <span className="badge text-silver">En vérification · visible par la structure uniquement</span>
+              )}
+              {s.predecessors.map((p) => <Link key={p.tag} href={`/structure/${p.tag}`} className="text-silver hover:text-orange">anciennement {p.name}</Link>)}
               <span className="text-silver">{games.length > 1 ? "Multigaming" : games[0]?.name ?? "—"} · {s.region} · fondée en {s.createdAt.getFullYear()}</span>
             </div>
             <h1 className="font-display mt-1 text-[clamp(44px,7vw,68px)] font-extrabold leading-[.92]">{s.name}</h1>
@@ -69,7 +84,7 @@ export default async function StructurePage({ params, searchParams }: Params) {
               ))}
             </div>
           </div>
-          {isStaff && <Link href="/recrutement" className="btn btn-secondary">Gérer la structure</Link>}
+          {isStaff && s.status !== "CLOSED" && <Link href="/recrutement" className="btn btn-secondary">Gérer la structure</Link>}
         </div>
         <div className="container-rx grid border-t border-line [grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr))]">
           {[
@@ -86,6 +101,15 @@ export default async function StructurePage({ params, searchParams }: Params) {
           ))}
         </div>
       </section>
+      {s.successor && (
+        <div className="container-rx mt-4">
+          <div className="border border-orange bg-active-tint px-4 py-3 text-sm">
+            {s.name} a fermé{s.closedAt ? ` le ${fmt(s.closedAt)}` : ""}. Ses équipes, joueurs et points ont été repris par{" "}
+            <Link href={`/structure/${s.successor.tag}`} className="font-semibold">{s.successor.name} →</Link>
+            <span className="block text-xs text-silver">Cette page reste en ligne pour l’historique.</span>
+          </div>
+        </div>
+      )}
 
       <div className="container-rx">
         <TabLinks

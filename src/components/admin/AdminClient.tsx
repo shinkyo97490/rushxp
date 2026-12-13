@@ -14,6 +14,7 @@ import {
 } from "@/lib/admin/actions";
 import { Field, FormError, Select, TextArea, TextInput } from "@/components/forms";
 import { useServerAction } from "@/components/useServerAction";
+import { succeedStructureAction } from "@/lib/structure/succession";
 
 /** Après une action qui retire l'élément de la liste, le message s'affiche en bannière de page. */
 function useFlash() {
@@ -227,6 +228,42 @@ export function BroadcastForm() {
         <button className="btn btn-primary" disabled={a.pending}>Envoyer à tous les membres</button>
         <Msg a={{ errors: { _: a.errors._ }, message: a.message }} />
       </div>
+    </form>
+  );
+}
+
+/** Fermer une structure et la faire reprendre par une nouvelle (équipes, joueurs, points, matchs). */
+export function StructureSuccession({ id, name }: { id: string; name: string }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ name: "", tag: "", logoUrl: "" });
+  const a = useServerAction(succeedStructureAction, {
+    onDone: (r) => {
+      if (r.ok) router.replace(`/admin?s=structs&msg=${encodeURIComponent(r.message ?? "Structure transférée.")}`, { scroll: false });
+    },
+  });
+  if (!open) return <button className="btn btn-tertiary btn-sm" onClick={() => setOpen(true)}>Fermer et transférer…</button>;
+  return (
+    <form
+      className="grid w-full gap-2 border border-line bg-bg p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (confirm(`Fermer ${name} et transférer ses équipes, joueurs et points vers ${f.name || "la nouvelle structure"} ? Cette action est définitive.`)) a.run({ id, ...f });
+      }}
+    >
+      <div className="text-sm">
+        <strong>{name}</strong> sera fermée (sa page reste consultable). La nouvelle structure reprend ses équipes avec leurs points et leurs matchs, ses joueurs, ses gestionnaires, ses annonces et ses résultats LAN.
+      </div>
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px]">
+        <Field label="Nom de la nouvelle structure" error={a.errors.name}>{(p) => <TextInput {...p} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="ex. RUSH" />}</Field>
+        <Field label="Tag" error={a.errors.tag}>{(p) => <TextInput {...p} value={f.tag} maxLength={4} onChange={(e) => setF({ ...f, tag: e.target.value.toUpperCase() })} placeholder="RUSH" />}</Field>
+      </div>
+      <Field label="Logo (facultatif, adresse de l’image)" error={a.errors.logoUrl}>{(p) => <TextInput {...p} value={f.logoUrl} onChange={(e) => setF({ ...f, logoUrl: e.target.value })} placeholder="/assets/structures/rush.svg" />}</Field>
+      <div className="flex flex-wrap gap-1.5">
+        <button className="btn btn-danger btn-sm" disabled={a.pending}>Fermer {name} et créer {f.name || "la nouvelle"}</button>
+        <button type="button" className="btn btn-tertiary btn-sm" onClick={() => setOpen(false)}>Annuler</button>
+      </div>
+      <FormError message={a.errors._} />
     </form>
   );
 }

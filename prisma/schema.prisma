@@ -43,6 +43,8 @@ enum StructureStatus {
   DRAFT
   PENDING
   VERIFIED
+  /// fermée : historique consultable, reprise par `successor`
+  CLOSED
 }
 
 enum MemberRole {
@@ -290,6 +292,12 @@ model Structure {
   verifiedAt DateTime?
   status     StructureStatus @default(DRAFT)
   createdAt  DateTime        @default(now())
+  closedAt    DateTime?
+  /// structure qui a repris les équipes, joueurs et points
+  successorId String?
+
+  successor    Structure?  @relation("Succession", fields: [successorId], references: [id])
+  predecessors Structure[] @relation("Succession")
 
   staff         StructureStaff[]
   members       StructureMember[]

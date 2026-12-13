@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="RUSH">
+  <rect width="512" height="512" fill="#0b0b0b"/>
+  <g transform="translate(30 0) skewX(-12)">
+    <g fill="#ff9f1c">
+      <path d="M150 112h78v288h-78z"/>
+      <path d="M220 112h88a98 98 0 0 1 0 196h-88v-62h84a36 36 0 0 0 0-72h-84z"/>
+      <path d="M252 296h86l82 104h-88z"/>
+    </g>
+    <!-- entaille de vitesse -->
+    <path d="M120 318 L470 236 L470 256 L120 338 Z" fill="#0b0b0b"/>
+  </g>
+</svg>

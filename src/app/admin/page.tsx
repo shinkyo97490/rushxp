@@ -28,7 +28,7 @@ import { activePool } from "@/lib/matches/room";
 import { CDL_MODES, type CdlMode, type VetoPool } from "@/lib/rules/veto";
 import { eventResults } from "@/lib/events/results";
 import { tftLobbies } from "@/lib/rules/scales";
-import { AdModeration, BroadcastForm, GameFormatForm, LiftSanction, SanctionForm, StructureReview, UserControls } from "@/components/admin/AdminClient";
+import { AdModeration, BroadcastForm, GameFormatForm, LiftSanction, SanctionForm, StructureReview, StructureSuccession, UserControls } from "@/components/admin/AdminClient";
 import { Logo } from "@/components/Logo";
 
 export const metadata: Metadata = { title: "Administration" };
@@ -201,18 +201,18 @@ async function Dashboard({ isAdmin }: { isAdmin: boolean }) {
 }
 
 async function Structures({ filter }: { filter?: string }) {
-  const status = filter === "PENDING" || filter === "VERIFIED" || filter === "DRAFT" ? filter : undefined;
+  const status = filter === "PENDING" || filter === "VERIFIED" || filter === "DRAFT" || filter === "CLOSED" ? filter : undefined;
   const list = await db.structure.findMany({
     where: status ? { status } : {},
-    include: { staff: { include: { user: { select: { pseudo: true } } } }, rosters: { select: { game: true } }, _count: { select: { members: { where: { leftAt: null } } } } },
+    include: { successor: { select: { name: true, tag: true } }, staff: { include: { user: { select: { pseudo: true } } } }, rosters: { select: { game: true } }, _count: { select: { members: { where: { leftAt: null } } } } },
     orderBy: [{ status: "asc" }, { createdAt: "desc" }],
     take: 100,
   });
-  const ST: Record<string, [string, string]> = { PENDING: ["À vérifier", "text-orange"], VERIFIED: ["✓ Vérifiée", "text-ink"], DRAFT: ["Brouillon / refusée", "text-grey"] };
+  const ST: Record<string, [string, string]> = { PENDING: ["À vérifier", "text-orange"], VERIFIED: ["✓ Vérifiée", "text-ink"], DRAFT: ["Brouillon / refusée", "text-grey"], CLOSED: ["Fermée", "text-grey"] };
   return (
     <>
       <div className="mb-3 flex flex-wrap gap-1.5">
-        {[[undefined, "Toutes"], ["PENDING", "À vérifier"], ["VERIFIED", "Vérifiées"], ["DRAFT", "Brouillons"]].map(([k, l]) => (
+        {[[undefined, "Toutes"], ["PENDING", "À vérifier"], ["VERIFIED", "Vérifiées"], ["DRAFT", "Brouillons"], ["CLOSED", "Fermées"]].map(([k, l]) => (
           <Link key={l} href={k ? `/admin?s=structs&f=${k}` : "/admin?s=structs"} className={`btn btn-sm ${status === k ? "btn-secondary" : "btn-tertiary"}`}>{l}</Link>
         ))}
       </div>
@@ -228,9 +228,11 @@ async function Structures({ filter }: { filter?: string }) {
               <div className="text-xs text-grey">
                 {s.region} · créée le {fmt(s.createdAt)} · gestionnaire : {s.staff.map((m) => m.user.pseudo).join(", ")} · jeux : {[...new Set(s.rosters.map((r) => getGame(r.game)?.short))].join(", ") || "—"} · {s._count.members} joueur(s)
               </div>
+              {s.successor && <div className="mt-1 text-[13px]">Fermée{s.closedAt ? ` le ${fmt(s.closedAt)}` : ""} · reprise par <Link href={`/structure/${s.successor.tag}`}>{s.successor.name}</Link></div>}
               {s.bio && <div className="mt-1 text-[13px] text-silver">{s.bio}</div>}
             </div>
-            {s.status !== "VERIFIED" && <StructureReview id={s.id} name={s.name} />}
+            {s.status !== "VERIFIED" && s.status !== "CLOSED" && <StructureReview id={s.id} name={s.name} />}
+            {s.status !== "CLOSED" && <StructureSuccession id={s.id} name={s.name} />}
           </div>
         ))}
         {list.length === 0 && <Empty>Aucune structure.</Empty>}
