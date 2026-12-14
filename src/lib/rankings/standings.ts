@@ -5,22 +5,26 @@ import { CHALLENGE_GAMES, GAMES } from "@/lib/data/games";
 import { getSeasonContext } from "@/lib/season";
 import { lanStructurePoints } from "@/lib/rules/scales";
 import { structureStandings, type RankedRoster } from "@/lib/rules/standings";
-import { rankingRows } from "./queries";
+import { rankingRows, type RankingScope } from "./queries";
+import { tzOf, yearBounds, yearBoundsAll } from "@/lib/rules/regions";
 
 /**
  * Classement général des structures de la saison en cours :
  * Rankings (rang actuel de chaque roster), cumul des RDV mensuels comptés, et LAN terminées.
+ * Par région (La Réunion par défaut), ou national : toutes régions réunies.
  */
-export const getGeneralStandings = cache(async () => {
+export const getGeneralStandings = cache(async (scope: RankingScope = "RE") => {
   const { season, phase } = await getSeasonContext(new Date());
+  const year = scope === "ALL" ? yearBoundsAll(season.year) : yearBounds(season.year, tzOf(scope));
+  const inRegion = scope === "ALL" ? {} : { region: scope };
   const rosters: RankedRoster[] = [];
   for (const g of CHALLENGE_GAMES) {
-    for (const r of await rankingRows(g.id)) if (r.structureId) rosters.push({ game: g.id, rank: r.rank, structureId: r.structureId, inPlacement: r.inPlacement });
+    for (const r of await rankingRows(g.id, [], new Date(), scope)) if (r.structureId) rosters.push({ game: g.id, rank: r.rank, structureId: r.structureId, inPlacement: r.inPlacement });
   }
 
   // RDV mensuels : pas de pré-saison, tous les RDV de la saison comptent. Cumul des points par structure.
   const results = await db.eventResult.findMany({
-    where: { round: { event: { date: { gte: new Date(`${season.year}-01-01T00:00:00+04:00`), lt: new Date(`${season.year + 1}-01-01T00:00:00+04:00`) } } } },
+    where: { round: { event: { ...inRegion, date: year } } },
     include: { entry: { select: { entityId: true, event: { select: { game: true, date: true } } } } },
   });
   const perEntity = new Map<string, { game: string; entityId: string; points: number }>();
@@ -49,7 +53,7 @@ export const getGeneralStandings = cache(async () => {
 
   // LAN terminées de la saison qui comptent au classement.
   const lans = await db.lanEvent.findMany({
-    where: { status: "DONE", countsForGeneral: true, startsAt: { gte: new Date(`${season.year}-01-01T00:00:00+04:00`), lt: new Date(`${season.year + 1}-01-01T00:00:00+04:00`) } },
+    where: { status: "DONE", countsForGeneral: true, ...inRegion, startsAt: year },
     include: { tournaments: { include: { results: true } } },
   });
   const extra = lans.flatMap((l) =>
@@ -57,7 +61,7 @@ export const getGeneralStandings = cache(async () => {
   );
 
   const standings = structureStandings(rosters, extra);
-  const structures = await db.structure.findMany({ where: { id: { in: standings.map((s) => s.structureId) } }, select: { id: true, name: true, tag: true, logoUrl: true } });
+  const structures = await db.structure.findMany({ where: { id: { in: standings.map((s) => s.structureId) } }, select: { id: true, name: true, tag: true, logoUrl: true, region: true } });
   const byId = new Map(structures.map((s) => [s.id, s]));
   return {
     indicative: !phase?.countsForGeneral,

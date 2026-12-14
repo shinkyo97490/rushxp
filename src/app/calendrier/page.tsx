@@ -5,6 +5,7 @@ import { getGame } from "@/lib/data/games";
 import { getViewer } from "@/lib/auth/viewer";
 import { calendarItems } from "@/lib/matches/queries";
 import { Empty, PageHeader } from "@/components/PageHeader";
+import { REGIONS, dayIn, zonedDate } from "@/lib/rules/regions";
 
 export const metadata: Metadata = { title: "Calendrier" };
 
@@ -31,20 +32,21 @@ export default async function CalendrierPage({ searchParams }: { searchParams: P
       filter === "mes-matchs" ? m.mine : filter === "defis" ? m.type === "Défi" : filter === "playoffs" ? m.type === "Playoffs" : filter === "rdv" ? m.type === "RDV mensuel" : filter === "lan" ? m.type === "LAN" : past ? m.state === "Terminé" : m.state !== "Terminé" || m.when.getTime() > now.getTime() - DAY,
     )
     .sort((a, b) => (past ? +b.when - +a.when : +a.when - +b.when));
-  const dayKey = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Indian/Reunion" }).format(d);
+  const R = REGIONS[viewer?.region ?? "RE"];
+  const dayKey = (d: Date) => dayIn(d, R.timeZone);
   const today = dayKey(now);
   const tomorrow = dayKey(new Date(now.getTime() + DAY));
   const days = [...new Set(list.map((m) => dayKey(m.when)))];
   const dayLabel = (k: string) => {
-    const base = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "Indian/Reunion" }).format(new Date(`${k}T12:00:00+04:00`));
+    const base = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: R.timeZone }).format(zonedDate(k, "12:00", R.timeZone));
     return k === today ? `Aujourd’hui · ${base}` : k === tomorrow ? `Demain · ${base}` : base;
   };
-  const time = (d: Date) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Indian/Reunion" }).format(d);
+  const time = (d: Date) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: R.timeZone }).format(d);
 
   return (
     <main className="container-rx pt-7 pb-16">
       <PageHeader title="Calendrier" actions={<Link href="/rankings/defis" className="btn btn-secondary">Centre des défis</Link>}>
-        Défis confirmés dans RushXP Rankings, rendez-vous mensuels, matchs de Playoffs et LAN, au même endroit (heure de La Réunion). Un défi apparaît ici dès qu’un créneau est choisi.
+        Défis confirmés dans RushXP Rankings, rendez-vous mensuels, matchs de Playoffs et LAN, au même endroit ({R.hourLabel}). Un défi apparaît ici dès qu’un créneau est choisi.
       </PageHeader>
       <div className="mt-4 flex flex-wrap gap-1.5">
         {FILTERS.filter(([k]) => k !== "mes-matchs" || viewer).map(([k, l]) => (

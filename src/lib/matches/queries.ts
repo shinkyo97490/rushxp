@@ -86,7 +86,8 @@ export async function calendarItems(opts: { viewer: Viewer | null; from: Date; t
   });
 
   const events = await db.monthlyEvent.findMany({
-    where: { date: { gte: opts.from, lte: opts.to }, status: { not: "CANCELLED" }, ...(opts.game ? { game: opts.game } : {}) },
+    // RDV et LAN : ceux de la région du visiteur (La Réunion par défaut).
+    where: { region: opts.viewer?.region ?? "RE", date: { gte: opts.from, lte: opts.to }, status: { not: "CANCELLED" }, ...(opts.game ? { game: opts.game } : {}) },
     include: { _count: { select: { entries: true } }, entries: { select: { entityId: true } } },
   });
   for (const e of events) {
@@ -101,12 +102,12 @@ export async function calendarItems(opts: { viewer: Viewer | null; from: Date; t
       state: e.status === "DONE" ? "Terminé" : e.status === "LIVE" ? "En direct" : e.status === "CHECK_IN" ? "Check-in" : "Programmé",
       comp: `Rendez-vous mensuel · ${g?.name ?? e.game}`,
       mine: e.entries.some((x) => mineIds.has(x.entityId)),
-      href: `/rdv?jeu=${e.game}`,
+      href: `/rdv?jeu=${e.game}&region=${e.region.toLowerCase()}`,
     });
   }
 
   if (!opts.game) {
-    const lans = await db.lanEvent.findMany({ where: { status: { in: ["ANNOUNCED", "OPEN", "CLOSED", "DONE"] }, startsAt: { gte: opts.from, lte: opts.to } } });
+    const lans = await db.lanEvent.findMany({ where: { region: opts.viewer?.region ?? "RE", status: { in: ["ANNOUNCED", "OPEN", "CLOSED", "DONE"] }, startsAt: { gte: opts.from, lte: opts.to } } });
     for (const l of lans)
       items.push({
         id: `lan-${l.id}`,

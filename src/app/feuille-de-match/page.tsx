@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getViewer } from "@/lib/auth/viewer";
+import { tzOf } from "@/lib/rules/regions";
 import { getGame } from "@/lib/data/games";
 import { calendarItems } from "@/lib/matches/queries";
 import { getMatchRoom } from "@/lib/matches/room";
@@ -12,12 +13,13 @@ import { SeriesTable } from "@/components/match/SeriesGames";
 
 export const metadata: Metadata = { title: "Feuille de match" };
 
-const fmt = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "full", timeStyle: "short", timeZone: "Indian/Reunion" }).format(new Date(iso));
-const hm = (iso: string) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Indian/Reunion" }).format(new Date(iso));
+const fmt = (iso: string, tz: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "full", timeStyle: "short", timeZone: tz }).format(new Date(iso));
+const hm = (iso: string, tz: string) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(iso));
 
 export default async function FeuillePage({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const sp = await searchParams;
   const viewer = await getViewer();
+  const tz = tzOf(viewer?.region);
   if (!sp.m) {
     const now = new Date();
     const done = (await calendarItems({ viewer, from: new Date(now.getTime() - 60 * 86_400_000), to: now })).filter((i) => i.state === "Terminé" && (i.type === "Défi" || i.type === "Playoffs")).reverse();
@@ -49,7 +51,7 @@ export default async function FeuillePage({ searchParams }: { searchParams: Prom
   return (
     <main className="mx-auto max-w-[1100px] px-[clamp(16px,3vw,40px)] pt-7 pb-16">
       <PageHeader overline={m.comp} title="Feuille de match" actions={<Link href={`/match?m=${m.id}`} className="btn btn-secondary">Match Center</Link>}>
-        <span className="first-letter:uppercase">{fmt(m.scheduledAt)}</span> · {m.series}
+        <span className="first-letter:uppercase">{fmt(m.scheduledAt, tz)}</span> · {m.series}
       </PageHeader>
 
       <section className="card mt-5">
@@ -101,7 +103,7 @@ export default async function FeuillePage({ searchParams }: { searchParams: Prom
           {journal.length === 0 && <Empty>Aucune entrée.</Empty>}
           {journal.map((e) => (
             <div key={e.id} className="grid grid-cols-[52px_minmax(0,1fr)] gap-3 border-b border-surface-2 px-[18px] py-2 text-[13px]">
-              <span className="font-mono text-xs text-grey">{hm(e.at)}</span>
+              <span className="font-mono text-xs text-grey">{hm(e.at, tz)}</span>
               <span className={e.kind === "REFEREE" ? "text-yellow" : ""}>{e.text}</span>
             </div>
           ))}

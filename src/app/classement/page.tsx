@@ -4,12 +4,18 @@ import { ClassementTabs } from "@/components/ClassementTabs";
 import { getGeneralStandings } from "@/lib/rankings/standings";
 import { rankLabel } from "@/lib/rules/standings";
 import { structurePoints } from "@/lib/rules/scales";
+import { getViewer } from "@/lib/auth/viewer";
+import { RegionSelect } from "@/components/RegionSelect";
+import { REGIONS, scopeFromParam, scopeOptions } from "@/lib/rules/regions";
 
 export const metadata: Metadata = { title: "Classement général" };
 
-export default async function ClassementPage({ searchParams }: { searchParams: Promise<{ sort?: string }> }) {
-  const { sort } = await searchParams;
-  const { list: all, columns: GAMES, indicative, phaseLabel } = await getGeneralStandings();
+export default async function ClassementPage({ searchParams }: { searchParams: Promise<{ sort?: string; region?: string }> }) {
+  const { sort, region } = await searchParams;
+  const viewer = await getViewer();
+  const scope = scopeFromParam(region, viewer?.region);
+  const rq = `region=${scope === "ALL" ? "national" : scope.toLowerCase()}`;
+  const { list: all, columns: GAMES, indicative, phaseLabel } = await getGeneralStandings(scope);
   const sortGame = GAMES.find((g) => g.key === sort);
   const list = sortGame
     ? [...all].sort((a, b) => (b.perGame[sortGame.key]?.points ?? 0) - (a.perGame[sortGame.key]?.points ?? 0))
@@ -19,7 +25,10 @@ export default async function ClassementPage({ searchParams }: { searchParams: P
   return (
     <main className="container-rx pt-7 pb-16">
       <ClassementTabs active="general" />
-      <div className="text-[13px] font-semibold uppercase tracking-[.14em] text-grey">Toutes compétitions · saison en cours</div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-[13px] font-semibold uppercase tracking-[.14em] text-grey">Toutes compétitions · saison en cours · {scope === "ALL" ? "National" : REGIONS[scope].name}</div>
+        <RegionSelect value={scope === "ALL" ? "national" : scope.toLowerCase()} options={scopeOptions()} />
+      </div>
       <h1 className="font-display mt-1 text-[clamp(40px,6vw,56px)] font-extrabold leading-none">Classement général des structures</h1>
       <p className="mt-3 max-w-3xl text-sm leading-relaxed text-silver">
         Les points viennent du barème appliqué au rang de chaque roster dans les RushXP Rankings : {[1, 2, 3, 4, 5, 6, 7, 8].map(structurePoints).join(" / ")}, puis −4 par rang (minimum 5).
@@ -34,9 +43,9 @@ export default async function ClassementPage({ searchParams }: { searchParams: P
           <div className="grid items-end gap-3 border-b border-line px-[18px] py-2.5 overline !font-normal" style={{ gridTemplateColumns: cols }}>
             <span>Rang</span>
             <span>Structure</span>
-            <Link href="/classement" className={`text-right ${!sortGame ? "text-orange" : "text-grey"}`} aria-current={!sortGame ? "true" : undefined}>Total</Link>
+            <Link href={`/classement?${rq}`} className={`text-right ${!sortGame ? "text-orange" : "text-grey"}`} aria-current={!sortGame ? "true" : undefined}>Total</Link>
             {GAMES.map((g) => (
-              <Link key={g.key} href={`/classement?sort=${g.key}`} title={`Trier par ${g.name}`} className={`text-center ${sortGame?.key === g.key ? "text-orange" : "text-grey"} hover:text-ink`}>
+              <Link key={g.key} href={`/classement?sort=${g.key}&${rq}`} title={`Trier par ${g.name}`} className={`text-center ${sortGame?.key === g.key ? "text-orange" : "text-grey"} hover:text-ink`}>
                 {g.short}
               </Link>
             ))}

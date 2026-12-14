@@ -7,12 +7,16 @@ import { daysBetween, seriesScores } from "@/lib/rules/rankings";
 import { PLACEMENT_MATCHES } from "@/lib/rules/elo";
 import { DIVISION_SIZE, type ChallengeItem, type RankingRow } from "@/lib/rankings-model";
 import { settleDue } from "./engine";
+import { fmtIn, regionOf, type RegionCode } from "@/lib/rules/regions";
 
-const fmtSlot = (d: Date) =>
-  new Intl.DateTimeFormat("fr-FR", { timeZone: "Indian/Reunion", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+/** Vue d'un classement : une région, ou toutes (classement national, en lecture seule). */
+export type RankingScope = RegionCode | "ALL";
+
+const fmtSlot = (d: Date, region: RegionCode) =>
+  fmtIn(region, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
     .format(d)
     .replace(/^./, (c) => c.toUpperCase());
-const fmtDate = (d: Date) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Indian/Reunion", day: "numeric", month: "short" }).format(d);
+const fmtDate = (d: Date, region: RegionCode) => fmtIn(region, { day: "numeric", month: "short" }).format(d);
 
 function ago(d: Date, now: Date) {
   const h = Math.floor((now.getTime() - d.getTime()) / 36e5);
@@ -58,10 +62,10 @@ export async function describeEntities(game: string, ids: string[]) {
 /** Entités que le visiteur représente pour ce jeu : lui-même (1v1) ou ses rosters (membre, capitaine ou gestionnaire). */
 export async function myEntities(game: string, viewer: Viewer) {
   const g = getGame(game);
-  if (g && isSolo(g)) return [{ id: viewer.id, canAct: true, label: viewer.pseudo }];
+  if (g && isSolo(g)) return [{ id: viewer.id, canAct: true, label: viewer.pseudo, region: viewer.region }];
   const rosters = await db.roster.findMany({
     where: { game, OR: [{ captainId: viewer.id }, { members: { some: { userId: viewer.id, leftAt: null } } }, { structure: { staff: { some: { userId: viewer.id } } } }] },
-    include: { structure: { select: { name: true, staff: { select: { userId: true } } } }, members: { where: { userId: viewer.id, leftAt: null }, select: { userId: true } } },
+    include: { structure: { select: { name: true, region: true, staff: { select: { userId: true } } } }, members: { where: { userId: viewer.id, leftAt: null }, select: { userId: true } } },
     orderBy: { createdAt: "asc" },
   });
   return rosters
@@ -70,14 +74,15 @@ export async function myEntities(game: string, viewer: Viewer) {
       member: r.members.length > 0,
       canAct: r.captainId === viewer.id || r.structure.staff.some((s) => s.userId === viewer.id),
       label: r.name === r.structure.name ? r.name : `${r.structure.name} · ${r.name}`,
+      region: regionOf(r.structure.region),
     }))
     .sort((a, b) => Number(b.member) - Number(a.member));
 }
 
-/** Classement d'un jeu, à partir de la base. */
-export async function rankingRows(game: string, meIds: string[] = [], now = new Date()): Promise<RankingRow[]> {
+/** Classement d'un jeu dans une région (La Réunion par défaut), ou national (toutes régions). */
+export async function rankingRows(game: string, meIds: string[] = [], now = new Date(), scope: RankingScope = "RE"): Promise<RankingRow[]> {
   const g = getGame(game);
-  const entries = await db.rankingEntry.findMany({ where: { game }, orderBy: [{ score: "desc" }, { createdAt: "asc" }] });
+  const entries = await db.rankingEntry.findMany({ where: { game, ...(scope === "ALL" ? {} : { region: scope }) }, orderBy: [{ score: "desc" }, { createdAt: "asc" }] });
   const info = await describeEntities(game, entries.map((e) => e.entityId));
   const list = entries.filter((e) => info.has(e.entityId));
   const nDiv = Math.max(1, Math.ceil(list.length / DIVISION_SIZE));
@@ -102,12 +107,13 @@ export async function rankingRows(game: string, meIds: string[] = [], now = new 
       isMe: e.entityId === meId,
       inPlacement,
       immuneUntil: e.immunityUntil?.toISOString() ?? null,
+      region: regionOf(e.region),
     };
   });
 }
 
 /** Défis de l'entité, mis en forme pour le Centre des défis. */
-export async function challengeItems(game: string, entityId: string, now = new Date()): Promise<ChallengeItem[]> {
+export async function challengeItems(game: string, entityId: string, now = new Date(), region: RegionCode = "RE"): Promise<ChallengeItem[]> {
   const g = getGame(game);
   const list = await db.challenge.findMany({
     where: { game, OR: [{ challengerId: entityId }, { defenderId: entityId }], createdAt: { gte: new Date(now.getTime() - 90 * 86_400_000) } },
@@ -147,7 +153,7 @@ export async function challengeItems(game: string, entityId: string, now = new D
         if (m?.winner) {
           const won = m.winner === entityId;
           const d = amA ? m.deltaA : m.deltaB;
-          meta = `Validé le ${fmtDate(m.playedAt ?? c.createdAt)}${m.counted ? "" : " · non compté (3e match de la paire en 30 jours)"}${readGames(m.games).length ? ` · ${gamesLine(c.game, readGames(m.games), amA)}` : ""}`;
+          meta = `Validé le ${fmtDate(m.playedAt ?? c.createdAt, region)}${m.counted ? "" : " · non compté (3e match de la paire en 30 jours)"}${readGames(m.games).length ? ` · ${gamesLine(c.game, readGames(m.games), amA)}` : ""}`;
           result = `${won ? "Victoire" : "Défaite"} ${Math.max(m.scoreA ?? 0, m.scoreB ?? 0)}–${Math.min(m.scoreA ?? 0, m.scoreB ?? 0)} · ${d != null && d >= 0 ? "+" : "−"}${Math.abs(d ?? 0)} pts`;
         }
         break;
@@ -171,9 +177,9 @@ export async function challengeItems(game: string, entityId: string, now = new D
       status: c.status,
       origin: c.origin === "AUTO" ? "auto" : "manual",
       meta,
-      slots: c.proposedSlots.map(fmtSlot),
+      slots: c.proposedSlots.map((d) => fmtSlot(d, region)),
       slotIsos: c.proposedSlots.map((d) => d.toISOString()),
-      slot: c.slot ? fmtSlot(c.slot) : undefined,
+      slot: c.slot ? fmtSlot(c.slot, region) : undefined,
       slotIso: c.slot?.toISOString(),
       result,
       playedAt: m?.playedAt?.toISOString(),
@@ -186,16 +192,19 @@ export async function challengeItems(game: string, entityId: string, now = new D
 }
 
 /** Tout ce qu'il faut à la page Rankings d'un jeu, après avoir réglé les échéances dues. */
-export async function loadRankingsPage(game: string, viewer: Viewer | null) {
+export async function loadRankingsPage(game: string, viewer: Viewer | null, scope: RankingScope = "RE") {
   await settleDue(game);
   const now = new Date();
   const mine = viewer ? await myEntities(game, viewer) : [];
-  const rows = await rankingRows(game, mine.map((m) => m.id), now);
+  const rows = await rankingRows(game, mine.map((m) => m.id), now, scope);
   const me = rows.find((r) => r.isMe) ?? null;
   const meEntity = me ? mine.find((m) => m.id === me.id)! : null;
-  const challenges = me ? await challengeItems(game, me.id, now) : [];
-  const enterable = mine.filter((m) => m.canAct && !rows.some((r) => r.id === m.id));
-  return { rows, me, canAct: !!meEntity?.canAct, challenges, enterable };
+  // Le classement national est en lecture seule : on défie uniquement dans sa région.
+  const national = scope === "ALL";
+  const challenges = me && !national ? await challengeItems(game, me.id, now, scope) : [];
+  const ranked = new Set((await db.rankingEntry.findMany({ where: { game, entityId: { in: mine.map((m) => m.id) } }, select: { entityId: true } })).map((e) => e.entityId));
+  const enterable = national ? [] : mine.filter((m) => m.canAct && m.region === scope && !ranked.has(m.id));
+  return { rows, me, canAct: !national && !!meEntity?.canAct, challenges, enterable };
 }
 
 /** Défis reçus en attente pour l'en-tête (tous jeux). */

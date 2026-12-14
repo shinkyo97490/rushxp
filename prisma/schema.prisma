@@ -197,6 +197,7 @@ model User {
   notifications Notification[]
   messages      Message[]
   auditLogs     AuditLog[]
+  organizedLans LanEvent[]         @relation("LanOrganizer")
 }
 
 model GameAccount {
@@ -282,16 +283,16 @@ model Game {
 // ─── Structures et rosters ───────────────────────────────────────
 
 model Structure {
-  id         String          @id @default(cuid())
-  name       String          @unique
-  tag        String          @unique
-  region     String          @default("RE")
-  bio        String?
-  logoUrl    String?
-  inviteCode String          @unique
-  verifiedAt DateTime?
-  status     StructureStatus @default(DRAFT)
-  createdAt  DateTime        @default(now())
+  id          String          @id @default(cuid())
+  name        String          @unique
+  tag         String          @unique
+  region      String          @default("RE")
+  bio         String?
+  logoUrl     String?
+  inviteCode  String          @unique
+  verifiedAt  DateTime?
+  status      StructureStatus @default(DRAFT)
+  createdAt   DateTime        @default(now())
   closedAt    DateTime?
   /// structure qui a repris les équipes, joueurs et points
   successorId String?
@@ -461,10 +462,13 @@ model RankingEntry {
   prevRank         Int?
   /// palier de pénalité d'inactivité déjà appliqué (0 → 3), remis à 0 à chaque match
   penaltyLevel     Int       @default(0)
+  /// région du classement (RE, FR) : fixée à l'inscription, d'après la structure ou le joueur
+  region           String    @default("RE")
   createdAt        DateTime  @default(now())
 
   @@id([game, entityId])
   @@index([game, score])
+  @@index([game, region, score])
 }
 
 model Challenge {
@@ -641,6 +645,7 @@ model MonthlyEvent {
   id        String      @id @default(cuid())
   game      String
   month     String // "2026-10"
+  region    String      @default("RE")
   date      DateTime
   checkInAt DateTime
   capacity  Int
@@ -649,7 +654,7 @@ model MonthlyEvent {
   entries EventEntry[]
   rounds  EventRound[]
 
-  @@unique([game, month])
+  @@unique([game, month, region])
 }
 
 model EventEntry {
@@ -926,25 +931,31 @@ enum LanStatus {
 }
 
 model LanEvent {
-  id               String    @id @default(cuid())
-  slug             String    @unique
-  name             String
-  organizer        String
-  place            String
-  startsAt         DateTime?
-  endsAt           DateTime?
-  description      String    @default("")
-  posterUrl        String?
-  status           LanStatus @default(DRAFT)
-  refundUntil      DateTime?
-  visitorPassCents Int?
-  countsForGeneral Boolean   @default(true)
+  id                 String    @id @default(cuid())
+  slug               String    @unique
+  name               String
+  organizer          String
+  place              String
+  startsAt           DateTime?
+  endsAt             DateTime?
+  description        String    @default("")
+  posterUrl          String?
+  status             LanStatus @default(DRAFT)
+  refundUntil        DateTime?
+  visitorPassCents   Int?
+  countsForGeneral   Boolean   @default(true)
+  region             String    @default("RE")
+  /// compte organisateur partenaire : peut modifier l'événement et saisir les résultats, validés ensuite par un admin
+  organizerUserId    String?
+  /// date d'envoi des résultats par l'organisateur partenaire (en attente de validation)
+  resultsSubmittedAt DateTime?
   /// [{ day: "Samedi 21 novembre", items: [["09:00", "Accueil"]] }]
-  program          Json      @default("[]")
-  resultsAt        DateTime?
-  createdAt        DateTime  @default(now())
+  program            Json      @default("[]")
+  resultsAt          DateTime?
+  createdAt          DateTime  @default(now())
 
-  tournaments LanTournament[]
+  organizerUser User?           @relation("LanOrganizer", fields: [organizerUserId], references: [id], onDelete: SetNull)
+  tournaments   LanTournament[]
 }
 
 model LanTournament {

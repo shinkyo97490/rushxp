@@ -10,6 +10,8 @@ import { eventResults, lobbyScale, seasonEvents } from "@/lib/events/results";
 import { getSeasonContext } from "@/lib/season";
 import { Empty, PageHeader } from "@/components/PageHeader";
 import { EventRegistration } from "@/components/EventRegistration";
+import { RegionSelect } from "@/components/RegionSelect";
+import { REGIONS, dayIn, fmtIn, regionOf, scopeFromParam, scopeOptions, zonedDate, type RegionCode } from "@/lib/rules/regions";
 
 export const metadata: Metadata = { title: "RDV mensuels" };
 
@@ -17,7 +19,7 @@ type LobbyGame = "tft" | "wz" | "apex";
 const ordinal = (n: number) => (n === 1 ? "1er" : `${n}e`);
 const LOBBY: LobbyGame[] = ["tft", "wz", "apex"];
 
-export default async function RdvPage({ searchParams }: { searchParams: Promise<{ jeu?: string; mois?: string; vue?: string }> }) {
+export default async function RdvPage({ searchParams }: { searchParams: Promise<{ jeu?: string; mois?: string; vue?: string; region?: string }> }) {
   const sp = await searchParams;
   const game = LOBBY.find((g) => g === sp.jeu) ?? "tft";
   const g = getGame(game)!;
@@ -25,34 +27,39 @@ export default async function RdvPage({ searchParams }: { searchParams: Promise<
   const solo = f.size === 1;
   const scale = await lobbyScale(game);
   const viewer = await getViewer();
-  const ev = await ensureNextEvent(game);
+  const scope = scopeFromParam(sp.region, viewer?.region);
+  const region: RegionCode = scope === "ALL" ? "RE" : scope;
+  const R = REGIONS[region];
+  const ev = await ensureNextEvent(game, region);
   const entries = await db.eventEntry.findMany({ where: { eventId: ev.id }, select: { entityId: true, members: true } });
 
   // Équipes que l'utilisateur peut inscrire (capitaine ou gestionnaire), et inscription existante.
   const rosters = viewer && !solo
-    ? await db.roster.findMany({
-        where: { game, OR: [{ captainId: viewer.id }, { structure: { staff: { some: { userId: viewer.id } } } }] },
-        include: { structure: { select: { name: true } } },
-      })
+    ? (
+        await db.roster.findMany({
+          where: { game, OR: [{ captainId: viewer.id }, { structure: { staff: { some: { userId: viewer.id } } } }] },
+          include: { structure: { select: { name: true, region: true } } },
+        })
+      ).filter((r) => regionOf(r.structure.region) === region)
     : [];
   const mine = viewer ? entries.find((e) => e.entityId === viewer.id || rosters.some((r) => r.id === e.entityId) || e.members.includes(viewer.id)) : null;
-  const deadline = new Date(ev.date.getTime() - 2 * 86_400_000);
-  deadline.setHours(23, 59, 59, 0);
+  const deadline = zonedDate(dayIn(new Date(ev.date.getTime() - 2 * 86_400_000), R.timeZone), "23:59:59", R.timeZone);
   const closed = entries.length >= ev.capacity ? "Complet : plus aucune place disponible." : new Date() > deadline ? "Inscriptions closes (jeudi précédent, 23:59)." : null;
-  const dateFmt = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "long" });
-  const monthName = new Intl.DateTimeFormat("fr-FR", { month: "long" }).format(ev.date);
+  const dateFmt = fmtIn(region, { weekday: "short", day: "numeric", month: "long" });
+  const monthName = fmtIn(region, { month: "long" }).format(ev.date);
 
   const { season } = await getSeasonContext(new Date());
-  const events = await seasonEvents(game, season.year);
+  const events = await seasonEvents(game, season.year, region);
   const withResults = events.filter((e) => e.status === "LIVE" || e.status === "DONE");
   const shown = events.find((e) => e.month === sp.mois) ?? withResults.at(-1) ?? null;
   const res = shown ? await eventResults(shown.id) : null;
   const view = sp.vue && /^[0-5]$/.test(sp.vue) ? Number(sp.vue) : -1;
   const standing = res?.standing ?? [];
-  const monthFmt = new Intl.DateTimeFormat("fr-FR", { month: "short", timeZone: "Indian/Reunion" });
-  const shownLabel = shown ? new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "Indian/Reunion" }).format(shown.date) : "";
+  const monthFmt = fmtIn(region, { month: "short" });
+  const shownLabel = shown ? fmtIn(region, { month: "long", year: "numeric" }).format(shown.date) : "";
+  const rq = `&region=${region.toLowerCase()}`;
   const q = (o: Record<string, string | number | undefined>) => {
-    const p = new URLSearchParams({ jeu: game, mois: shown?.month ?? "" });
+    const p = new URLSearchParams({ jeu: game, mois: shown?.month ?? "", region: region.toLowerCase() });
     for (const [k, v] of Object.entries(o)) if (v === undefined) p.delete(k); else p.set(k, String(v));
     return `/rdv?${p}`;
   };
@@ -62,11 +69,15 @@ export default async function RdvPage({ searchParams }: { searchParams: Promise<
       <PageHeader overline={`Formats en lobby · ${season.name}`} title="Rendez-vous mensuels">
         Les jeux qui se jouent en lobby n’utilisent pas les défis. Un rendez-vous par mois et par jeu, en 6 manches. Les points de chaque manche s’additionnent, et le total décide du classement du mois.
       </PageHeader>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <RegionSelect value={region.toLowerCase()} options={scopeOptions(false)} />
+        <span className="text-[13px] text-grey">Chaque région a ses propres RDV. Horaires en {R.hourLabel}.</span>
+      </div>
       <div className="mt-4 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))]">
         {LOBBY.map((id) => {
           const x = getGame(id)!;
           return (
-            <Link key={id} href={`/rdv?jeu=${id}`} aria-current={id === game ? "page" : undefined} className={`flex items-center gap-3 border px-3 py-2.5 text-ink hover:text-ink ${id === game ? "border-orange bg-surface-2" : "border-line bg-surface hover:border-[#5a5a5a]"}`}>
+            <Link key={id} href={`/rdv?jeu=${id}${rq}`} aria-current={id === game ? "page" : undefined} className={`flex items-center gap-3 border px-3 py-2.5 text-ink hover:text-ink ${id === game ? "border-orange bg-surface-2" : "border-line bg-surface hover:border-[#5a5a5a]"}`}>
               <Image src={x.logo} alt="" width={44} height={28} className="h-7 w-11 object-contain" />
               <span><span className="block font-display text-lg font-bold">{x.name}</span><span className="block text-xs text-grey">{EVENT_FORMATS[id].fmt}</span></span>
             </Link>
@@ -84,7 +95,7 @@ export default async function RdvPage({ searchParams }: { searchParams: Promise<
             </div>
             <div className="font-display text-[32px] font-extrabold leading-none first-letter:uppercase">{g.name} · {monthName}</div>
             <div className="grid grid-cols-3 border border-line bg-black/60">
-              {[["Date", dateFmt.format(ev.date)], ["Check-in", f.checkIn], ["Format", `${f.fmt.split(" · ")[0]} · 6 manches`]].map(([k, v]) => (
+              {[["Date", dateFmt.format(ev.date)], ["Check-in", `${f.checkIn}${region === "RE" ? "" : " (Paris)"}`], ["Format", `${f.fmt.split(" · ")[0]} · 6 manches`]].map(([k, v]) => (
                 <div key={k} className="border-r border-line px-3 py-2 last:border-r-0"><div className="text-[11px] text-grey">{k}</div><div className="text-sm font-semibold first-letter:uppercase">{v}</div></div>
               ))}
             </div>
@@ -131,7 +142,7 @@ export default async function RdvPage({ searchParams }: { searchParams: Promise<
           const done = e.status === "DONE";
           const cls = `min-w-[96px] flex-1 border-r border-b-2 border-r-line px-3 py-2 text-center text-ink hover:text-ink ${e.id === shown?.id ? "border-b-orange bg-surface-2" : "border-b-transparent"}`;
           return (
-            <Link key={e.id} href={`/rdv?jeu=${game}&mois=${e.month}`} className={cls}>
+            <Link key={e.id} href={`/rdv?jeu=${game}&mois=${e.month}${rq}`} className={cls}>
               <div className="font-display text-base font-bold first-letter:uppercase">{monthFmt.format(e.date)}</div>
               <div className="text-[11px] text-silver">{done ? "✓ Terminé" : e.status === "LIVE" ? "● En cours" : e.status === "OPEN" ? "Inscriptions" : ""}</div>
             </Link>

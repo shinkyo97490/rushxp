@@ -6,6 +6,7 @@ import { stakes } from "@/lib/rules/elo";
 import { CONFIRM_HOURS, IMMUNITY_HOURS, REMIND_HOURS, daysBetween, inactivityStep, rankOf, resolveMatch } from "@/lib/rules/rankings";
 import { PAIR_WINDOW_DAYS } from "@/lib/rules/challenge";
 import { readGames, type GameScore } from "@/lib/rules/series";
+import { dayIn, tzOf, zonedDate } from "@/lib/rules/regions";
 
 type Tx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
 const H = 36e5;
@@ -34,7 +35,9 @@ export async function entityName(game: string, id: string, client: Tx | typeof d
 /** Mémorise le rang de chacun avant un recalcul (flèches ▲ ▼ du classement). */
 async function snapshotRanks(tx: Tx, game: string) {
   const all = await tx.rankingEntry.findMany({ where: { game } });
-  const ranks = rankOf(all);
+  // Rang dans la région de chacun.
+  const ranks = new Map<(typeof all)[number], number>();
+  for (const r of new Set(all.map((e) => e.region))) for (const [e, n] of rankOf(all.filter((x) => x.region === r))) ranks.set(e, n);
   await Promise.all(all.map((e) => tx.rankingEntry.update({ where: { game_entityId: { game, entityId: e.entityId } }, data: { prevRank: ranks.get(e) } })));
 }
 
@@ -125,11 +128,11 @@ export async function settleDue(game?: string) {
 
 const ACTIVE = ["PENDING", "ACCEPTED", "PLANNED", "CHECK_IN", "LIVE", "SUBMITTED", "DISPUTED"] as const;
 
-/** Trois soirées à 20:00 (heure de La Réunion), à partir de J+2. */
-export function defaultSlots(now = new Date()): Date[] {
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Indian/Reunion" }).format(now);
-  const base = new Date(`${day}T20:00:00+04:00`).getTime();
-  return [2, 3, 4].map((d) => new Date(base + d * 86_400_000));
+/** Trois soirées à 20:00 (heure locale de la région), à partir de J+2. */
+export function defaultSlots(now = new Date(), region: string = "RE"): Date[] {
+  const tz = tzOf(region);
+  const day = dayIn(now, tz);
+  return [2, 3, 4].map((d) => zonedDate(dayIn(new Date(zonedDate(day, "12:00", tz).getTime() + d * 86_400_000), tz), "20:00", tz));
 }
 
 /** Placement : le système apparie chaque nouvel entrant avec l'adversaire disponible au score le plus proche. */
@@ -144,12 +147,12 @@ export async function autoPair(game: string) {
   for (const e of entries.filter((x) => x.placementMatches < 5).sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime())) {
     if (busy.has(e.entityId)) continue;
     const opp = entries
-      .filter((o) => o.entityId !== e.entityId && !busy.has(o.entityId) && (!structures || structures.get(o.entityId) !== structures.get(e.entityId)))
+      .filter((o) => o.entityId !== e.entityId && o.region === e.region && !busy.has(o.entityId) && (!structures || structures.get(o.entityId) !== structures.get(e.entityId)))
       .sort((x, y) => Math.abs(x.score - e.score) - Math.abs(y.score - e.score))[0];
     if (!opp) continue;
     const st = stakes(e, opp);
     await db.challenge.create({
-      data: { game, challengerId: e.entityId, defenderId: opp.entityId, origin: "AUTO", proposedSlots: defaultSlots(now), stakesWin: st.win, stakesLoss: st.loss, respondBy: new Date(now.getTime() + RESPONSE_HOURS * H) },
+      data: { game, challengerId: e.entityId, defenderId: opp.entityId, origin: "AUTO", proposedSlots: defaultSlots(now, e.region), stakesWin: st.win, stakesLoss: st.loss, respondBy: new Date(now.getTime() + RESPONSE_HOURS * H) },
     });
     busy.add(e.entityId).add(opp.entityId);
     created++;

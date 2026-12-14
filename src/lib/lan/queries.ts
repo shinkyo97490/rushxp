@@ -1,4 +1,5 @@
 import "server-only";
+import { fmtIn } from "@/lib/rules/regions";
 import { db } from "@/lib/db";
 import { getGame } from "@/lib/data/games";
 import { lanStructurePoints } from "@/lib/rules/scales";
@@ -6,9 +7,9 @@ import { lanStructurePoints } from "@/lib/rules/scales";
 /** Ordre d'affichage : inscriptions ouvertes, annoncés, fermés, puis terminés (du plus récent au plus ancien). */
 const ORDER = { OPEN: 0, ANNOUNCED: 1, CLOSED: 2, DONE: 3, DRAFT: 4 } as const;
 
-export async function listLans(includeDrafts = false) {
+export async function listLans(includeDrafts = false, region?: string) {
   const lans = await db.lanEvent.findMany({
-    where: includeDrafts ? {} : { status: { not: "DRAFT" } },
+    where: { ...(includeDrafts ? {} : { status: { not: "DRAFT" as const } }), ...(region ? { region } : {}) },
     include: { tournaments: { include: { _count: { select: { registrations: { where: { status: { in: ["PENDING", "PAID"] } } } } } } } },
   });
   return lans.sort((a, b) => ORDER[a.status] - ORDER[b.status] || (b.startsAt?.getTime() ?? 0) - (a.startsAt?.getTime() ?? 0));
@@ -18,6 +19,7 @@ export async function getLan(slug: string) {
   return db.lanEvent.findUnique({
     where: { slug },
     include: {
+      organizerUser: { select: { pseudo: true } },
       tournaments: {
         orderBy: { game: "asc" },
         include: {
@@ -79,10 +81,9 @@ export const SERVICE_FEE_CENTS = 100;
 
 export const euros = (cents: number) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100);
 
-const D = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Indian/Reunion", ...o });
-
-/** « Sam. 21 – dim. 22 nov. 2026 » ou « Date à confirmer ». */
-export function lanDates(start: Date | null, end: Date | null) {
+/** « Sam. 21 – dim. 22 nov. 2026 » ou « Date à confirmer », dans le fuseau de la région de la LAN. */
+export function lanDates(start: Date | null, end: Date | null, region: string = "RE") {
+  const D = (o: Intl.DateTimeFormatOptions) => fmtIn(region, o);
   if (!start) return "Date à confirmer";
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const full = D({ weekday: "short", day: "numeric", month: "short", year: "numeric" });

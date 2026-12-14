@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { saveLanAction, saveLanResultsAction, validateLanResultsAction } from "@/lib/lan/actions";
+import { saveLanAction, saveLanFreeResultsAction, saveLanResultsAction, submitLanResultsAction, validateLanResultsAction } from "@/lib/lan/actions";
 import { Field, FormError, Select, TextArea, TextInput } from "@/components/forms";
 import { Button } from "@/components/ui";
 import { ImageUpload } from "@/components/ImageUpload";
@@ -21,6 +21,9 @@ export interface LanForm {
   refundUntil: string;
   visitorPass: string;
   countsForGeneral: boolean;
+  region: "RE" | "FR";
+  /** pseudo du compte organisateur partenaire */
+  organizerPseudo: string;
   program: string;
   tournaments: { game: string; format: string; price: string; capacity: string; day: string }[];
 }
@@ -43,10 +46,14 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-/** Éditeur d'une LAN (CMS) : informations, tournois, inscriptions & paiement, classement. */
-export function LanEditor({ initial, games }: { initial: LanForm; games: { id: string; name: string; solo: boolean; format: string }[] }) {
+/**
+ * Éditeur d'une LAN (CMS) : informations, tournois, inscriptions & paiement, classement.
+ * En mode « partner » (organisateur partenaire), la région, le compte organisateur, la validation et le barème sont réservés à RushXP.
+ */
+export function LanEditor({ initial, games, mode = "admin" }: { initial: LanForm; games: { id: string; name: string; solo: boolean; format: string }[]; mode?: "admin" | "partner" }) {
   const [f, setF] = useState(initial);
   const router = useRouter();
+  const partner = mode === "partner";
   const a = useServerAction(saveLanAction, {
     onDone: (r) => {
       if (r.ok && !initial.id) router.replace(`/admin?s=lan&msg=${encodeURIComponent(r.message ?? "Événement créé.")}`);
@@ -75,7 +82,13 @@ export function LanEditor({ initial, games }: { initial: LanForm; games: { id: s
         <Field label="Nom de l’événement *" error={e.name}>{(p) => <TextInput {...p} value={f.name} onChange={(x) => set("name", x.target.value)} placeholder="ex. R.A.G.E LAN 3" />}</Field>
         <Field label="Organisateur *" error={e.organizer}>{(p) => <TextInput {...p} value={f.organizer} onChange={(x) => set("organizer", x.target.value)} placeholder="ex. Association R.A.G.E" />}</Field>
         <Field label="Lieu *" error={e.place}>{(p) => <TextInput {...p} value={f.place} onChange={(x) => set("place", x.target.value)} placeholder="Ville, salle" />}</Field>
-        <Field label="Début" hint="Heure de La Réunion" error={e.startsAt}>{(p) => <TextInput {...p} type="datetime-local" value={f.startsAt} onChange={(x) => set("startsAt", x.target.value)} />}</Field>
+        {!partner && (
+          <Field label="Région" error={e.region}>{(p) => <Select {...p} value={f.region} onChange={(x) => set("region", x.target.value as LanForm["region"])}><option value="RE">La Réunion</option><option value="FR">France métropolitaine</option></Select>}</Field>
+        )}
+        {!partner && (
+          <Field label="Compte organisateur partenaire" hint="Pseudo RushXP : il pourra modifier l’événement et saisir les résultats" error={e.organizerPseudo}>{(p) => <TextInput {...p} value={f.organizerPseudo} onChange={(x) => set("organizerPseudo", x.target.value)} placeholder="Facultatif" />}</Field>
+        )}
+        <Field label="Début" hint={f.region === "FR" ? "Heure de Paris" : "Heure de La Réunion"} error={e.startsAt}>{(p) => <TextInput {...p} type="datetime-local" value={f.startsAt} onChange={(x) => set("startsAt", x.target.value)} />}</Field>
         <Field label="Fin" error={e.endsAt}>{(p) => <TextInput {...p} type="datetime-local" value={f.endsAt} onChange={(x) => set("endsAt", x.target.value)} />}</Field>
         <div className="grid gap-1.5">
           <Field label="Affiche (URL)" hint="Chemin /assets/… ou https://" error={e.posterUrl}>{(p) => <TextInput {...p} value={f.posterUrl} onChange={(x) => set("posterUrl", x.target.value)} placeholder="/assets/photo-dsc05885.jpg" />}</Field>
@@ -117,18 +130,18 @@ export function LanEditor({ initial, games }: { initial: LanForm; games: { id: s
       </fieldset>
 
       <Section title="Inscriptions & paiement">
-        <Field label="Statut" error={e.status}>{(p) => <Select {...p} value={f.status} onChange={(x) => set("status", x.target.value as LanForm["status"])}>{STATUS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>}</Field>
+        <Field label="Statut" error={e.status}>{(p) => <Select {...p} value={f.status} onChange={(x) => set("status", x.target.value as LanForm["status"])}>{STATUS.filter(([k]) => !partner || k !== "DONE" || f.status === "DONE").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>}</Field>
         <Field label="Prestataire de paiement">{(p) => <Select {...p} disabled value="stripe"><option value="stripe">Stripe</option></Select>}</Field>
         <Field label="Remboursable jusqu’au" error={e.refundUntil}>{(p) => <TextInput {...p} type="date" value={f.refundUntil} onChange={(x) => set("refundUntil", x.target.value)} />}</Field>
         <Field label="Pass visiteur (€ / jour)" error={e.visitorPass}>{(p) => <TextInput {...p} inputMode="decimal" value={f.visitorPass} onChange={(x) => set("visitorPass", x.target.value)} placeholder="5" />}</Field>
       </Section>
 
-      <Section title="Classement">
+      {!partner && <Section title="Classement">
         <label className="flex cursor-pointer items-center gap-2.5 text-sm">
           <input type="checkbox" checked={f.countsForGeneral} onChange={(x) => set("countsForGeneral", x.target.checked)} className="h-4 w-4 accent-orange" />
           Compte au classement général (barème LAN : Rankings + 50)
         </label>
-      </Section>
+      </Section>}
 
       <div className="flex flex-wrap items-center gap-3 px-[18px] py-4">
         <Button type="submit" loading={a.pending}>{initial.id ? "Enregistrer" : "Créer l’événement"}</Button>
@@ -186,6 +199,47 @@ export function ValidateLanResults({ lanId, slug, disabledReason }: { lanId: str
   return (
     <div className="flex flex-wrap items-center gap-3 px-[18px] py-4">
       <Button loading={a.pending} disabledReason={disabledReason} onClick={() => a.run(lanId)}>Valider et publier les résultats</Button>
+      {a.message && <span role="status" className="text-[13px] text-orange">✓ {a.message}</span>}
+      <FormError message={a.errors._} />
+    </div>
+  );
+}
+
+/** Résultats saisis librement : LAN partenaire dont les inscriptions se font hors RushXP. */
+export function LanFreeResultsEditor({ tournamentId, title, initial, locked }: { tournamentId: string; title: string; initial: string; locked: boolean }) {
+  const [lines, setLines] = useState(initial);
+  const a = useServerAction(saveLanFreeResultsAction);
+  return (
+    <form
+      className="grid gap-2 border-b border-surface-2 px-[18px] py-4"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        a.run({ tournamentId, lines });
+      }}
+    >
+      <div className="flex items-baseline justify-between gap-3"><span className="font-semibold">{title}</span><span className="text-xs text-grey">Saisie libre</span></div>
+      <Field label="Classement final" hint="Une ligne par place, 1er en haut. Ajoutez le tag entre crochets pour rattacher une structure RushXP : « Les Requins [RQN] ».">
+        {(p) => <TextArea {...p} rows={6} disabled={locked} className="font-mono" value={lines} onChange={(x) => setLines(x.target.value)} placeholder={"Les Requins [RQN]\nTeam Volcan\nRUSH Valorant [RUSH]"} />}
+      </Field>
+      {!locked && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" variant="secondary" size="sm" loading={a.pending}>Enregistrer le classement</Button>
+          {a.message && <span role="status" className="text-[13px] text-orange">✓ {a.message}</span>}
+          <FormError message={a.errors._} />
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** Envoi des résultats par l'organisateur partenaire : un admin RushXP les valide ensuite. */
+export function SubmitLanResults({ lanId, submittedAt, disabledReason }: { lanId: string; submittedAt: string | null; disabledReason?: string }) {
+  const router = useRouter();
+  const a = useServerAction(submitLanResultsAction, { onDone: (r) => r.ok && router.refresh() });
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-[18px] py-4">
+      <Button loading={a.pending} disabledReason={disabledReason} onClick={() => a.run(lanId)}>{submittedAt ? "Renvoyer les résultats" : "Envoyer les résultats à RushXP"}</Button>
+      {submittedAt && !a.message && <span className="text-[13px] text-grey">Envoyés le {submittedAt} · en attente de validation</span>}
       {a.message && <span role="status" className="text-[13px] text-orange">✓ {a.message}</span>}
       <FormError message={a.errors._} />
     </div>

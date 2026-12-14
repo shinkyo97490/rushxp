@@ -7,6 +7,7 @@ import type { Role } from "@/lib/session-shared";
 import { auth } from "./auth";
 import { effectiveRole } from "./roles";
 import { resolvePrefs } from "@/lib/account/preferences";
+import { regionOf, type RegionCode } from "@/lib/rules/regions";
 
 export interface Viewer {
   id: string;
@@ -20,6 +21,10 @@ export interface Viewer {
   club: { id: string; name: string; tag: string } | null;
   unreadNotifications: number;
   unreadMessages: number;
+  /** Région du joueur (classements, RDV et LAN affichés par défaut, fuseau horaire). */
+  region: RegionCode;
+  /** Organisateur partenaire d'au moins un événement. */
+  organizer: boolean;
 }
 
 /** Utilisateur connecté (null si visiteur). Mis en cache pour la durée d'une requête. */
@@ -42,6 +47,7 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
       captainOf: { select: { id: true }, take: 1 },
       contracts: { where: { leftAt: null }, include: { structure: { select: { id: true, name: true, tag: true } } }, take: 1 },
       notifications: { where: { readAt: null }, select: { category: true }, take: 200 },
+      organizedLans: { select: { id: true }, take: 1 },
     },
   });
   if (!user || user.status === "SUSPENDED") return null;
@@ -66,6 +72,8 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
     structure: s ? { id: s.id, name: s.name, tag: s.tag, status: s.status } : null,
     club: user.contracts[0]?.structure ?? (s ? { id: s.id, name: s.name, tag: s.tag } : null),
     unreadMessages,
+    region: regionOf(user.region),
+    organizer: user.organizedLans.length > 0,
     unreadNotifications: user.notifications.filter((n) => resolvePrefs(user.notifPrefs)[n.category]?.site ?? true).length,
   };
 });

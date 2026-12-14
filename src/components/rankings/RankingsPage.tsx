@@ -7,18 +7,22 @@ import { getSeason, seasonYearAt } from "@/lib/season";
 import { ClassementTabs } from "@/components/ClassementTabs";
 import { GameSelect } from "./GameSelect";
 import { RankingsClient, type RankingsTab } from "./RankingsClient";
+import { RegionSelect } from "@/components/RegionSelect";
+import { REGIONS, fmtIn, scopeFromParam, scopeOptions } from "@/lib/rules/regions";
 
-export async function RankingsPage({ tab, searchParams }: { tab: RankingsTab; searchParams: Promise<{ game?: string }> }) {
-  const { game: gameParam } = await searchParams;
+export async function RankingsPage({ tab, searchParams }: { tab: RankingsTab; searchParams: Promise<{ game?: string; region?: string }> }) {
+  const { game: gameParam, region: regionParam } = await searchParams;
   const found = getGame(gameParam ?? "");
   const game = found && found.kind === "challenge" ? found : CHALLENGE_GAMES[0];
   const viewer = await getViewer();
+  const scope = scopeFromParam(regionParam, viewer?.region);
+  const zone = REGIONS[scope === "ALL" ? viewer?.region ?? "RE" : scope];
   const solo = isSolo(game);
   const season = await getSeason(seasonYearAt());
-  const D = (d: Date) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Indian/Reunion" }).format(d).replace(" à ", " · ");
+  const D = (d: Date) => fmtIn("RE", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(d).replace(" à ", " · ");
   const pre = season.phases.find((p) => p.kind === "PRESEASON");
-  const data = await loadRankingsPage(game.id, viewer);
-  const general = data.me?.structureId ? (await getGeneralStandings()).list.find((s) => s.structureId === data.me!.structureId) : undefined;
+  const data = await loadRankingsPage(game.id, viewer, scope);
+  const general = data.me?.structureId ? (await getGeneralStandings(scope)).list.find((s) => s.structureId === data.me!.structureId) : undefined;
 
   return (
     <main className="container-rx pt-7 pb-16">
@@ -30,14 +34,16 @@ export async function RankingsPage({ tab, searchParams }: { tab: RankingsTab; se
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <GameSelect value={game.id} options={CHALLENGE_GAMES.map((g) => ({ id: g.id, label: `${g.name} · ${isSolo(g) ? "Solo 1v1" : "Équipes " + g.format}` }))} />
-          <select className="field" aria-label="Région" defaultValue="re">
-            <option value="re">Océan Indien · La Réunion</option>
-            <option disabled>France métropolitaine (bientôt)</option>
-          </select>
+          <RegionSelect value={scope === "ALL" ? "national" : scope.toLowerCase()} options={scopeOptions()} />
         </div>
       </div>
+      {scope === "ALL" && (
+        <p className="mt-4 border border-line bg-surface px-4 py-3 text-sm text-silver">
+          Classement national : toutes les régions réunies, à titre de comparaison. Les défis se lancent dans le classement de sa région (pas de match en ligne entre La Réunion et la métropole).
+        </p>
+      )}
       <RankingsClient
-        key={game.id}
+        key={`${game.id}-${scope}`}
         tab={tab}
         game={{ id: game.id, name: game.name, solo, format: game.format }}
         role={viewer?.role ?? "visiteur"}
@@ -47,6 +53,7 @@ export async function RankingsPage({ tab, searchParams }: { tab: RankingsTab; se
         enterable={data.enterable.map((e) => ({ id: e.id, label: e.label }))}
         seedingDates={{ official: D(season.seedingAt), preseason: pre ? D(new Date(pre.endsAt.getTime() - 59_999)) : "—" }}
         generalRank={general ? { label: rankLabel(general), structure: general.structure.name } : null}
+        zone={{ tz: zone.timeZone, hourLabel: zone.hourLabel, national: scope === "ALL" }}
       />
     </main>
   );

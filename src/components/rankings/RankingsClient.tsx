@@ -18,6 +18,7 @@ import {
 import { ConfirmDialog, type ConfirmRequest } from "@/components/ConfirmDialog";
 import { Modal } from "@/components/ui/interactive";
 import { FormError } from "@/components/forms";
+import { dayIn, fromLocalInput } from "@/lib/rules/regions";
 
 export type RankingsTab = "table" | "defis" | "divisions" | "seeding";
 
@@ -38,6 +39,8 @@ interface Props {
   enterable: { id: string; label: string }[];
   generalRank: { label: string; structure: string } | null;
   seedingDates: { official: string; preseason: string };
+  /** fuseau et libellé d'heure de la région affichée ; national = vue en lecture seule */
+  zone: { tz: string; hourLabel: string; national: boolean };
 }
 
 const TAB_PATH: Record<RankingsTab, [string, string]> = {
@@ -64,10 +67,9 @@ const STATUS: Record<string, [string, string]> = {
 
 const FINISHED = new Set(["DONE", "REFUSED", "EXPIRED", "CANCELLED", "FORFEIT"]);
 
-/** Valeur d'un champ datetime-local (heure de La Réunion) pour J+n à 20:00. */
-function slotDefault(days: number) {
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Indian/Reunion" }).format(new Date(Date.now() + days * 86_400_000));
-  return `${day}T20:00`;
+/** Valeur d'un champ datetime-local (heure locale de la région) pour J+n à 20:00. */
+function slotDefault(days: number, tz: string) {
+  return `${dayIn(new Date(Date.now() + days * 86_400_000), tz)}T20:00`;
 }
 
 type Dialog =
@@ -76,7 +78,7 @@ type Dialog =
   | { kind: "contest"; c: ChallengeItem }
   | null;
 
-export function RankingsClient({ tab, game, role, canAct, rows, challenges: list, enterable, generalRank, seedingDates }: Props) {
+export function RankingsClient({ tab, game, role, canAct, rows, challenges: list, enterable, generalRank, seedingDates, zone }: Props) {
   const router = useRouter();
   const me = rows.find((r) => r.isMe) ?? null;
   const el = useMemo(() => (me ? eligibility(rows, list, canAct, game.solo) : null), [me, rows, list, canAct, game.solo]);
@@ -145,7 +147,7 @@ export function RankingsClient({ tab, game, role, canAct, rows, challenges: list
         </div>
       ) : (
         <>
-          {tab === "table" && <RankingTable rows={rows} el={el} me={me} game={game} label={label} send={send} why={why} blocked={blocked} role={role} />}
+          {tab === "table" && <RankingTable national={zone.national} rows={rows} el={el} me={me} game={game} label={label} send={send} why={why} blocked={blocked} role={role} />}
           {tab === "defis" &&
             (me && el ? (
               <ChallengeCenter
@@ -185,7 +187,7 @@ export function RankingsClient({ tab, game, role, canAct, rows, challenges: list
       )}
 
       <ConfirmDialog req={confirm} onClose={() => setConfirm(null)} />
-      <ActionDialog gameId={game.id} dialog={dialog} close={() => setDialog(null)} pending={pending} el={el} byId={byId} run={run} />
+      <ActionDialog gameId={game.id} dialog={dialog} close={() => setDialog(null)} pending={pending} el={el} byId={byId} run={run} zone={zone} />
     </>
   );
 }
@@ -213,12 +215,12 @@ function EnterCard({ game, options, pending, onEnter }: { game: GameInfo; option
 }
 
 /** Fenêtres d'action : créneaux d'un défi, déclaration du résultat, refus motivé, contestation. */
-function ActionDialog({ gameId, dialog, close, pending, el, byId, run }: { gameId: string; dialog: Dialog; close: () => void; pending: boolean; el: Eligibility | null; byId: Map<string, RankingRow>; run: (p: () => Promise<RankResult>, after?: () => void) => void }) {
-  const [slots, setSlots] = useState(() => [2, 3, 4].map(slotDefault));
+function ActionDialog({ gameId, dialog, close, pending, el, byId, run, zone }: { gameId: string; dialog: Dialog; close: () => void; pending: boolean; el: Eligibility | null; byId: Map<string, RankingRow>; run: (p: () => Promise<RankResult>, after?: () => void) => void; zone: Props["zone"] }) {
+  const [slots, setSlots] = useState(() => [2, 3, 4].map((d) => slotDefault(d, zone.tz)));
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | undefined>();
   const reset = () => {
-    setSlots([2, 3, 4].map(slotDefault));
+    setSlots([2, 3, 4].map((d) => slotDefault(d, zone.tz)));
     setText("");
     setErr(undefined);
     close();
@@ -237,8 +239,8 @@ function ActionDialog({ gameId, dialog, close, pending, el, byId, run }: { gameI
   if (dialog.kind === "send") {
     const st = el?.stakesFor(dialog.opp.id);
     return (
-      <Modal open onClose={reset} title={`Défier ${dialog.opp.name}`} footer={btn("Envoyer le défi", () => submit(() => sendChallengeAction({ game: gameId, oppId: dialog.opp.id, slots: slots.map((v) => `${v}:00+04:00`) })))}>
-        <p>Proposez 3 créneaux (heure de La Réunion), entre 24 h et 9 jours à l’avance. L’adversaire en choisit un sous 48 h.</p>
+      <Modal open onClose={reset} title={`Défier ${dialog.opp.name}`} footer={btn("Envoyer le défi", () => submit(() => sendChallengeAction({ game: gameId, oppId: dialog.opp.id, slots: slots.map((v) => fromLocalInput(v, zone.tz).toISOString()) })))}>
+        <p>Proposez 3 créneaux ({zone.hourLabel}), entre 24 h et 9 jours à l’avance. L’adversaire en choisit un sous 48 h.</p>
         {st && <p className="mt-1 text-silver">Enjeux : victoire {formatDelta(st.win)} · défaite {formatDelta(st.loss)} pts.</p>}
         <div className="mt-3 grid gap-2">
           {slots.map((v, i) => (
@@ -307,7 +309,7 @@ function activity(r: RankingRow, solo: boolean): [string, string] {
 
 const GRID = "grid grid-cols-[48px_minmax(0,1fr)_64px_44px_150px_52px_96px] gap-2.5 items-center";
 
-function RankingTable({ rows, el, me, game, label, send, why, blocked, role }: { rows: RankingRow[]; el: Eligibility | null; me: RankingRow | null; game: GameInfo; label: (r: RankingRow) => string; send: (id: string) => void; why: (id: string) => string | null; blocked: (id: string) => boolean; role: Role }) {
+function RankingTable({ rows, el, me, game, label, send, why, blocked, role, national }: { national: boolean; rows: RankingRow[]; el: Eligibility | null; me: RankingRow | null; game: GameInfo; label: (r: RankingRow) => string; send: (id: string) => void; why: (id: string) => string | null; blocked: (id: string) => boolean; role: Role }) {
   const [div, setDiv] = useState("all");
   const [query, setQuery] = useState("");
   const [selId, setSelId] = useState<string | null>(null);
@@ -351,6 +353,7 @@ function RankingTable({ rows, el, me, game, label, send, why, blocked, role }: {
                       <span className="truncate font-semibold">{r.name}</span>
                       {r.team && <span className="truncate text-xs text-grey">{r.team}</span>}
                     </span>
+                    {national && r.region && <span className="badge text-silver" title={r.region === "FR" ? "France métropolitaine" : "La Réunion"}>{r.region === "FR" ? "FR" : "974"}</span>}
                     {r.isMe && role !== "visiteur" && <span className="badge !border-orange bg-orange !text-bg">Vous</span>}
                     {r.inPlacement && <span className="badge text-silver">Placement {r.placementMatches}/5</span>}
                     {!r.rosterComplete && <span className="badge text-red">Incomplet</span>}

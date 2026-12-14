@@ -38,6 +38,6 @@ export async function eventResults(eventId: string) {
 }
 
 /** RDV de la saison pour un jeu (janvier → août), du plus ancien au plus récent. */
-export async function seasonEvents(game: string, year: number) {
-  return db.monthlyEvent.findMany({ where: { game, month: { gte: `${year}-01`, lte: `${year}-12` } }, orderBy: { month: "asc" } });
+export async function seasonEvents(game: string, year: number, region: string = "RE") {
+  return db.monthlyEvent.findMany({ where: { game, region, month: { gte: `${year}-01`, lte: `${year}-12` } }, orderBy: { month: "asc" } });
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { yearBoundsAll } from "@/lib/rules/regions";
 import { db } from "@/lib/db";
 import { getGame, isSolo } from "@/lib/data/games";
 
@@ -50,8 +51,7 @@ export async function mvpPanel(matchId: string, viewerId: string | null) {
 
 /** Classement individuel de la saison : MVP, matchs et victoires (tous jeux, ou un jeu). */
 export async function playerLeaderboard(year: number, game?: string) {
-  const from = new Date(`${year}-01-01T00:00:00+04:00`);
-  const to = new Date(`${year + 1}-01-01T00:00:00+04:00`);
+  const { gte: from, lt: to } = yearBoundsAll(year);
   const matches = await db.match.findMany({ where: { status: "DONE", playedAt: { gte: from, lt: to }, ...(game ? { game } : {}) }, include: { mvpVotes: true } });
   const stats = new Map<string, { mvp: number; played: number; wins: number; games: Set<string> }>();
   const cutoff = Date.now() - MVP_VOTE_HOURS * 36e5;

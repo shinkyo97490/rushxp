@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { ensureNextEvent } from "@/lib/events/queries";
+import { REGION_CODES } from "@/lib/rules/regions";
 import { dailyRankings } from "@/lib/rankings/engine";
 import { settlePlayoffs } from "@/lib/matches/results";
 import { dailyPlayoffs } from "@/lib/playoffs";
@@ -19,7 +20,7 @@ export const HANDLERS: Record<string, (payload: Record<string, unknown>) => Prom
   },
   /** Prépare les prochains RDV mensuels (inscriptions ouvertes à l'avance). */
   "events.ensure-next": async () => {
-    for (const game of ["tft", "wz", "apex"] as const) await ensureNextEvent(game);
+    for (const region of REGION_CODES) for (const game of ["tft", "wz", "apex"] as const) await ensureNextEvent(game, region);
   },
   /** Défis : relances, expirations, validations automatiques, appariements de placement, inactivité. */
   "rankings.daily": async () => {

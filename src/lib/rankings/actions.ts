@@ -10,6 +10,7 @@ import { eligibility } from "@/lib/rankings-model";
 import { entityName, notifyEntity, recipients, settleDue } from "./engine";
 import { answerMatchResult } from "@/lib/matches/results";
 import { challengeItems, myEntities, rankingRows } from "./queries";
+import { fmtIn, regionOf, REGIONS } from "@/lib/rules/regions";
 
 export type RankResult = { ok: true; message?: string } | { ok: false; errors: Record<string, string> };
 const fail = (m: string): RankResult => ({ ok: false, errors: { _: m } });
@@ -40,9 +41,9 @@ export async function enterRankingsAction(input: { game: string; entityId: strin
   }
   const exists = await db.rankingEntry.findUnique({ where: { game_entityId: { game: g.id, entityId: e.id } } });
   if (exists) return fail("Déjà inscrit au classement.");
-  await db.rankingEntry.create({ data: { game: g.id, entityId: e.id, score: START_SCORE } });
+  await db.rankingEntry.create({ data: { game: g.id, entityId: e.id, score: START_SCORE, region: e.region } });
   refresh(g.id);
-  return { ok: true, message: `Inscription enregistrée : ${START_SCORE} pts, 5 matchs de placement à venir (appariés par le système).` };
+  return { ok: true, message: `Inscription enregistrée au classement ${REGIONS[e.region].name} : ${START_SCORE} pts, 5 matchs de placement à venir (appariés par le système).` };
 }
 
 /** Lance un défi avec 3 créneaux. Toutes les règles sont revérifiées ici. */
@@ -53,13 +54,17 @@ export async function sendChallengeAction(input: { game: string; oppId: string; 
   if (!g || g.kind !== "challenge") return fail("Jeu inconnu.");
   await settleDue(g.id);
   const mine = await myEntities(g.id, v);
-  const rows = await rankingRows(g.id, mine.map((m) => m.id));
+  // On ne défie que dans sa région : le classement de référence est celui de l'adversaire visé.
+  const target = await db.rankingEntry.findUnique({ where: { game_entityId: { game: g.id, entityId: input.oppId } } });
+  if (!target) return fail("Adversaire introuvable.");
+  const region = regionOf(target.region);
+  const rows = await rankingRows(g.id, mine.map((m) => m.id), new Date(), region);
   const me = rows.find((r) => r.isMe);
-  if (!me) return fail("Inscrivez-vous d’abord au classement.");
+  if (!me) return fail(`Inscrivez-vous d’abord au classement ${REGIONS[region].name} : les défis se jouent entre équipes d’une même région.`);
   const opp = rows.find((r) => r.id === input.oppId);
   if (!opp) return fail("Adversaire introuvable.");
   const canAct = !!mine.find((m) => m.id === me.id)?.canAct;
-  const items = await challengeItems(g.id, me.id);
+  const items = await challengeItems(g.id, me.id, new Date(), region);
   const el = eligibility(rows, items, canAct, isSolo(g));
   const block = challengeBlock(el.ctx, el.ctx.all.find((c) => c.id === opp.id)!);
   if (block) return fail(ineligibilityLabel(block, el.widened));
@@ -117,7 +122,8 @@ export async function respondChallengeAction(input: { id: string; slot?: string;
     if (!ok.count) throw new Error("déjà traité");
     await tx.match.create({ data: { game: c.game, type: "CHALLENGE", challengeId: c.id, a: c.challengerId, b: c.defenderId, series: g?.series ?? "BO1", scheduledAt: slot } });
   });
-  const when = new Intl.DateTimeFormat("fr-FR", { timeZone: "Indian/Reunion", dateStyle: "full", timeStyle: "short" }).format(slot);
+  const entry = await db.rankingEntry.findUnique({ where: { game_entityId: { game: c.game, entityId: c.defenderId } }, select: { region: true } });
+  const when = `${fmtIn(entry?.region, { dateStyle: "full", timeStyle: "short" }).format(slot)} (${REGIONS[regionOf(entry?.region)].hourLabel})`;
   await notifyEntity(c.game, c.challengerId, `${opp} a accepté votre défi : ${when}.`, `/rankings/defis?game=${c.game}`);
   refresh(c.game);
   return { ok: true, message: `Match planifié : ${when}. Ajouté au calendrier.` };

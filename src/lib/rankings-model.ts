@@ -23,6 +23,8 @@ export interface RankingRow {
   isMe: boolean;
   inPlacement: boolean;
   immuneUntil?: string | null;
+  /** région du classement (RE, FR) */
+  region?: string;
 }
 
 export interface ChallengeItem {

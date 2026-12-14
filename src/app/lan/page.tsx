@@ -8,6 +8,8 @@ import { LAN_SCALE_PREVIEW, lanPoints } from "@/lib/rules/scales";
 import { countdownTo, euros, getLan, isSoloGame, LAN_STATUS, lanDates, lanOptionsFor, lanPointsFor, listLans, parseProgram, paymentMode, seatsTaken, SERVICE_FEE_CENTS } from "@/lib/lan/queries";
 import { Badge, EmptyState, LinkButton } from "@/components/ui";
 import { LanRegistration, type LanTour } from "@/components/lan/LanRegistration";
+import { RegionSelect } from "@/components/RegionSelect";
+import { REGIONS, fmtIn, regionOf, scopeFromParam, scopeOptions } from "@/lib/rules/regions";
 
 export const metadata: Metadata = { title: "LAN & événements", description: "LAN physiques à La Réunion : tournois, tarifs, inscriptions et points au classement général des structures." };
 
@@ -20,13 +22,15 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-const fmtDay = (d: Date) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Indian/Reunion", day: "numeric", month: "long" }).format(d);
+const fmtDay = (d: Date, region: string) => fmtIn(region, { day: "numeric", month: "long" }).format(d);
 
-export default async function LanPage({ searchParams }: { searchParams: Promise<{ e?: string; tab?: string; ok?: string; t?: string }> }) {
+export default async function LanPage({ searchParams }: { searchParams: Promise<{ e?: string; tab?: string; ok?: string; t?: string; region?: string }> }) {
   const sp = await searchParams;
   const viewer = await getViewer();
   const isAdmin = viewer?.role === "admin";
-  const lans = await listLans(isAdmin);
+  // Par défaut, les LAN de la région du visiteur ; « national » montre tout.
+  const scope = scopeFromParam(sp.region, viewer?.region);
+  const lans = await listLans(isAdmin, scope === "ALL" ? undefined : scope);
   const slug = sp.e ?? lans[0]?.slug;
   const lan = slug ? await getLan(slug) : null;
   if (sp.e && (!lan || (lan.status === "DRAFT" && !isAdmin))) notFound();
@@ -35,9 +39,10 @@ export default async function LanPage({ searchParams }: { searchParams: Promise<
     return (
       <main className="container-rx pt-10 pb-16">
         <h1 className="font-display text-[clamp(44px,7vw,72px)] font-extrabold leading-none">LAN & événements</h1>
+        <div className="mt-4"><RegionSelect value={scope === "ALL" ? "national" : scope.toLowerCase()} options={scopeOptions()} /></div>
         <div className="card mt-6">
           <EmptyState action={<LinkButton href="/actualites" variant="secondary" size="sm">Suivre les actualités</LinkButton>}>
-            Aucun événement annoncé pour le moment. Les prochaines LAN sont publiées ici dès leur annonce par les associations partenaires.
+            Aucun événement annoncé pour le moment dans cette région. Les prochaines LAN sont publiées ici dès leur annonce par les associations partenaires.
           </EmptyState>
         </div>
       </main>
@@ -94,7 +99,7 @@ export default async function LanPage({ searchParams }: { searchParams: Promise<
             </div>
             <h1 className="font-display mt-3 text-[clamp(48px,8vw,84px)] font-extrabold leading-[.9]">{lan.name}</h1>
             <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[15px]">
-              {[["Dates", lanDates(lan.startsAt, lan.endsAt)], ["Lieu", lan.place], ["Tournois", lan.tournaments.length ? `${lan.tournaments.length} jeu${lan.tournaments.length > 1 ? "x" : ""}` : "À annoncer"]].map(([k, v]) => (
+              {[["Dates", lanDates(lan.startsAt, lan.endsAt, lan.region)], ["Lieu", lan.place], ["Tournois", lan.tournaments.length ? `${lan.tournaments.length} jeu${lan.tournaments.length > 1 ? "x" : ""}` : "À annoncer"]].map(([k, v]) => (
                 <div key={k} className="flex gap-2"><dt className="overline self-center">{k}</dt><dd>{v}</dd></div>
               ))}
             </dl>
@@ -116,6 +121,10 @@ export default async function LanPage({ searchParams }: { searchParams: Promise<
       </section>
 
       <div className="container-rx mt-5 grid grid-cols-[minmax(0,1fr)] gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <RegionSelect value={scope === "ALL" ? "national" : scope.toLowerCase()} options={scopeOptions()} />
+          <span className="text-[13px] text-grey">{REGIONS[regionOf(lan.region)].name} · horaires en {REGIONS[regionOf(lan.region)].hourLabel}</span>
+        </div>
         {lans.length > 1 && (
           <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="Événements">
             {lans.map((e) => (
@@ -129,7 +138,7 @@ export default async function LanPage({ searchParams }: { searchParams: Promise<
                   {e.status === "OPEN" ? "Inscriptions ouvertes" : e.status === "ANNOUNCED" ? "Annoncé" : e.status === "DONE" ? "Terminée" : LAN_STATUS[e.status].label} · {e.organizer}
                 </span>
                 <span className="font-display text-lg font-bold leading-tight">{e.name}</span>
-                <span className="text-xs text-grey">{lanDates(e.startsAt, e.endsAt)} · {e.place}</span>
+                <span className="text-xs text-grey">{lanDates(e.startsAt, e.endsAt, e.region)} · {e.place}{scope === "ALL" ? ` · ${REGIONS[regionOf(e.region)].name}` : ""}</span>
               </Link>
             ))}
           </nav>
@@ -187,7 +196,7 @@ export default async function LanPage({ searchParams }: { searchParams: Promise<
                     ["Accueil", "Pièce d’identité et billet au check-in"],
                     ["Mineurs", "Autorisation parentale obligatoire"],
                     ...(lan.visitorPassCents != null ? [["Visiteurs", `Pass visiteur ${euros(lan.visitorPassCents)} / jour`]] : []),
-                    ...(lan.refundUntil ? [["Remboursement", `Jusqu’au ${fmtDay(lan.refundUntil)}`]] : []),
+                    ...(lan.refundUntil ? [["Remboursement", `Jusqu’au ${fmtDay(lan.refundUntil, lan.region)}`]] : []),
                   ].map(([k, v]) => (
                     <div key={k} className="flex justify-between gap-4 border-b border-surface-2 px-[18px] py-2.5 text-sm last:border-b-0"><dt className="text-grey">{k}</dt><dd className="text-right">{v}</dd></div>
                   ))}
@@ -313,7 +322,7 @@ export default async function LanPage({ searchParams }: { searchParams: Promise<
             pseudo={viewer?.pseudo ?? ""}
             club={viewer?.club?.name ?? null}
             payment={paymentMode()}
-            refundUntil={lan.refundUntil ? fmtDay(lan.refundUntil) : null}
+            refundUntil={lan.refundUntil ? fmtDay(lan.refundUntil, lan.region) : null}
             initialTour={sp.t}
             serviceCents={SERVICE_FEE_CENTS}
             confirmed={okReg ? { id: okReg.id, tournamentId: okReg.tournamentId, name: okReg.name, game: getGame(okReg.game)?.name ?? okReg.game, order: okReg.order, paid: okReg.status === "PAID", amount: euros(okReg.amountCents) } : null}

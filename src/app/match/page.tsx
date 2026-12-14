@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getViewer } from "@/lib/auth/viewer";
+import { tzOf } from "@/lib/rules/regions";
 import { getGame } from "@/lib/data/games";
 import { calendarItems, type CalendarItem } from "@/lib/matches/queries";
 import { getMatchRoom } from "@/lib/matches/room";
@@ -11,9 +12,8 @@ import { Empty, PageHeader } from "@/components/PageHeader";
 
 export const metadata: Metadata = { title: "Match Center" };
 
-const fmt = (d: Date) => new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Indian/Reunion" }).format(d);
-
-function MatchList({ title, list }: { title: string; list: CalendarItem[] }) {
+function MatchList({ title, list, tz }: { title: string; list: CalendarItem[]; tz: string }) {
+  const fmt = (d: Date) => new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d);
   return (
     <section className="card">
       <div className="card-head"><span className="card-title">{title}</span><span className="card-meta">{list.length} match(s)</span></div>
@@ -35,13 +35,14 @@ function MatchList({ title, list }: { title: string; list: CalendarItem[] }) {
 export default async function MatchPage({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const sp = await searchParams;
   const viewer = await getViewer();
+  const tz = tzOf(viewer?.region);
   if (sp.m) {
     const room = await getMatchRoom(sp.m, viewer);
     if (!room) notFound();
     return (
       <main className="mx-auto max-w-[1440px] px-[clamp(16px,3vw,32px)] pt-4 pb-12">
         <Link href="/match" className="mb-3 inline-block text-[13px]">← Tous les matchs</Link>
-        <MatchRoom m={room} />
+        <MatchRoom m={{ ...room, tz }} />
       </main>
     );
   }
@@ -56,8 +57,8 @@ export default async function MatchPage({ searchParams }: { searchParams: Promis
         Check-in, veto des cartes, diffusion, déclaration du résultat et salon du match. Un match apparaît ici dès qu’un défi est planifié.
       </PageHeader>
       <div className="mt-5 grid gap-4">
-        {viewer && <MatchList title="Vos matchs" list={mine} />}
-        <MatchList title="En cours et à venir" list={others} />
+        {viewer && <MatchList title="Vos matchs" list={mine} tz={tz} />}
+        <MatchList title="En cours et à venir" list={others} tz={tz} />
       </div>
     </main>
   );

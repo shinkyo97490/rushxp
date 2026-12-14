@@ -14,11 +14,13 @@ import { ImageUpload } from "@/components/ImageUpload";
 import { SeriesEditor, SeriesTable } from "./SeriesGames";
 import type { GameScore } from "@/lib/rules/series";
 
-const time = (iso: string) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Indian/Reunion" }).format(new Date(iso));
-const when = (iso: string) => new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Indian/Reunion" }).format(new Date(iso));
+/** Données du salon + fuseau horaire du visiteur (heure de La Réunion ou de Paris). */
+type Room = MatchRoomData & { tz?: string };
+const time = (iso: string, tz = "Indian/Reunion") => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(iso));
+const when = (iso: string, tz = "Indian/Reunion") => new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(iso));
 
 /** Match Center : check-in, veto, diffusion, résultat et salon, enregistrés côté serveur (actualisation automatique). */
-export function MatchRoom({ m }: { m: MatchRoomData }) {
+export function MatchRoom({ m }: { m: Room }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -56,7 +58,7 @@ export function MatchRoom({ m }: { m: MatchRoomData }) {
           <span className="text-silver">{m.comp}</span>
           <span className="flex-1" />
           <span className={`badge ${stateTone}`}>{m.state === "En direct" ? "● " : ""}{m.state}</span>
-          <span className="text-grey first-letter:uppercase">{when(m.scheduledAt)} · {m.series}</span>
+          <span className="text-grey first-letter:uppercase">{when(m.scheduledAt, m.tz)} · {m.series}</span>
         </div>
         <div className="relative grid items-center gap-4 px-[18px] py-6 [grid-template-columns:minmax(0,1fr)_auto_minmax(0,1fr)]">
           {(["a", "b"] as const).map((k, i) => {
@@ -102,7 +104,7 @@ export function MatchRoom({ m }: { m: MatchRoomData }) {
   );
 }
 
-function Score({ m }: { m: MatchRoomData }) {
+function Score({ m }: { m: Room }) {
   const prov = m.submission && !m.score;
   const s = m.score ?? (prov && m.submission ? [m.submission.declaredA ?? 0, m.submission.declaredB ?? 0] : null);
   return (
@@ -116,7 +118,7 @@ function Score({ m }: { m: MatchRoomData }) {
   );
 }
 
-function CheckIn({ m, pending, onCheck }: { m: MatchRoomData; pending: boolean; onCheck: () => void }) {
+function CheckIn({ m, pending, onCheck }: { m: Room; pending: boolean; onCheck: () => void }) {
   const mineDone = m.viewer.side ? m[m.viewer.side].checkIn : false;
   const open = m.checkInOpen && ["SCHEDULED", "CHECK_IN"].includes(m.status);
   return (
@@ -141,7 +143,7 @@ function CheckIn({ m, pending, onCheck }: { m: MatchRoomData; pending: boolean; 
   );
 }
 
-function Streams({ m, pending, onAdd }: { m: MatchRoomData; pending: boolean; onAdd: (platform: string, url: string, after: () => void) => void }) {
+function Streams({ m, pending, onAdd }: { m: Room; pending: boolean; onAdd: (platform: string, url: string, after: () => void) => void }) {
   const [platform, setPlatform] = useState<string>("Twitch");
   const [url, setUrl] = useState("");
   const can = (m.viewer.lead || m.viewer.staff) && m.status !== "DONE";
@@ -167,7 +169,7 @@ function Streams({ m, pending, onAdd }: { m: MatchRoomData; pending: boolean; on
   );
 }
 
-function Veto({ m, pending, onPick }: { m: MatchRoomData; pending: boolean; onPick: (map: string) => void }) {
+function Veto({ m, pending, onPick }: { m: Room; pending: boolean; onPick: (map: string) => void }) {
   const v = m.veto!;
   const step = nextStep(m.game, v.steps);
   const actorSide = step?.actor === "A" ? "a" : step?.actor === "B" ? "b" : null;
@@ -217,7 +219,7 @@ function Veto({ m, pending, onPick }: { m: MatchRoomData; pending: boolean; onPi
 
 type Run = (p: () => Promise<{ ok: true; message?: string } | { ok: false; errors: Record<string, string> }>, after?: () => void) => void;
 
-function Result({ m, pending, run }: { m: MatchRoomData; pending: boolean; run: Run }) {
+function Result({ m, pending, run }: { m: Room; pending: boolean; run: Run }) {
   const [games, setGames] = useState<GameScore[]>([]);
   const [reason, setReason] = useState("");
   const [proof, setProof] = useState("");
@@ -304,7 +306,7 @@ function Result({ m, pending, run }: { m: MatchRoomData; pending: boolean; run: 
   );
 }
 
-function Mvp({ m, pending, onVote }: { m: MatchRoomData; pending: boolean; onVote: (id: string) => void }) {
+function Mvp({ m, pending, onVote }: { m: Room; pending: boolean; onVote: (id: string) => void }) {
   const p = m.mvp!;
   return (
     <section className="card">
@@ -326,7 +328,7 @@ function Mvp({ m, pending, onVote }: { m: MatchRoomData; pending: boolean; onVot
   );
 }
 
-function Lineups({ m }: { m: MatchRoomData }) {
+function Lineups({ m }: { m: Room }) {
   if (!m.a.lineup.length && !m.b.lineup.length) return null;
   return (
     <section className="card">
@@ -343,7 +345,7 @@ function Lineups({ m }: { m: MatchRoomData }) {
   );
 }
 
-function Chat({ m, pending, canWrite, onSend, onReport }: { m: MatchRoomData; pending: boolean; canWrite: boolean; onSend: (t: string, after: () => void) => void; onReport: (id: string) => void }) {
+function Chat({ m, pending, canWrite, onSend, onReport }: { m: Room; pending: boolean; canWrite: boolean; onSend: (t: string, after: () => void) => void; onReport: (id: string) => void }) {
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -357,11 +359,11 @@ function Chat({ m, pending, canWrite, onSend, onReport }: { m: MatchRoomData; pe
         {m.events.length === 0 && <p className="text-sm text-grey">Aucun message.</p>}
         {m.events.map((e) =>
           e.kind === "SYSTEM" ? (
-            <ChatMessage key={e.id} line={{ kind: "system", text: e.text, time: time(e.at) }} />
+            <ChatMessage key={e.id} line={{ kind: "system", text: e.text, time: time(e.at, m.tz) }} />
           ) : e.kind === "REFEREE" ? (
-            <ChatMessage key={e.id} line={{ kind: "referee", author: e.author ?? "Arbitre", text: e.text, time: time(e.at) }} />
+            <ChatMessage key={e.id} line={{ kind: "referee", author: e.author ?? "Arbitre", text: e.text, time: time(e.at, m.tz) }} />
           ) : (
-            <ChatMessage key={e.id} line={{ kind: "user", author: e.author ?? "Membre", team: tag(e.side), text: e.text, time: time(e.at), mine: e.mine, reported: e.reported }} onReport={m.viewer.signedIn && !e.reported ? () => onReport(e.id) : undefined} />
+            <ChatMessage key={e.id} line={{ kind: "user", author: e.author ?? "Membre", team: tag(e.side), text: e.text, time: time(e.at, m.tz), mine: e.mine, reported: e.reported }} onReport={m.viewer.signedIn && !e.reported ? () => onReport(e.id) : undefined} />
           ),
         )}
         <div ref={end} />

@@ -13,8 +13,10 @@ import { LAN_BONUS, structurePoints } from "@/lib/rules/scales";
 import { DIVISION_SIZE } from "@/lib/rankings-model";
 import { Empty } from "@/components/PageHeader";
 import { integrationStatus } from "@/lib/integrations";
-import { LanEditor, LanResultsEditor, ValidateLanResults, type LanForm } from "@/components/admin/LanAdmin";
-import { euros, getLan, LAN_STATUS, lanDates, listLans, programToText } from "@/lib/lan/queries";
+import { LanEditor } from "@/components/admin/LanAdmin";
+import { EMPTY_LAN, LAN_GAMES, LanManage } from "@/components/lan/LanManage";
+import { euros, getLan, LAN_STATUS, lanDates, listLans } from "@/lib/lan/queries";
+import { toLocalInput } from "@/lib/rules/regions";
 import { Badge } from "@/components/ui";
 import { CampaignEditor, CompetitionTextEditor, HomeEditor, MaintenanceToggle, PartnerEditor } from "@/components/admin/SiteAdmin";
 import { SLOT_LABEL } from "@/lib/site/ads";
@@ -623,71 +625,17 @@ async function Audit() {
 
 // ─── LAN (CMS) ───────────────────────────────────────────────────
 
-/** Date → valeur d'un champ datetime-local, à l'heure de La Réunion. */
-function reunionInput(d: Date | null, dateOnly = false) {
-  if (!d) return "";
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Indian/Reunion", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
-  return dateOnly ? `${p.year}-${p.month}-${p.day}` : `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
-}
-
 async function LanSection({ id, isAdmin }: { id?: string; isAdmin: boolean }) {
-  const games = GAMES.map((g) => ({ id: g.id, name: g.name, solo: g.rosterSize === 1, format: `${g.format}${g.series ? ` · ${g.series}` : ""}` }));
   if (id === "new" && isAdmin) {
-    const empty: LanForm = { name: "", organizer: "", place: "", startsAt: "", endsAt: "", description: "", posterUrl: "", status: "DRAFT", refundUntil: "", visitorPass: "", countsForGeneral: true, program: "", tournaments: [] };
     return (
       <div className="grid gap-3">
         <Link href="/admin?s=lan" className="text-[13px]">← Tous les événements</Link>
-        <LanEditor initial={empty} games={games} />
+        <LanEditor initial={EMPTY_LAN} games={LAN_GAMES} />
       </div>
     );
   }
   const lan = id ? await getLan(id) : null;
-  if (lan) {
-    const form: LanForm = {
-      id: lan.id,
-      name: lan.name,
-      organizer: lan.organizer,
-      place: lan.place,
-      startsAt: reunionInput(lan.startsAt),
-      endsAt: reunionInput(lan.endsAt),
-      description: lan.description,
-      posterUrl: lan.posterUrl ?? "",
-      status: lan.status,
-      refundUntil: reunionInput(lan.refundUntil, true),
-      visitorPass: lan.visitorPassCents == null ? "" : String(lan.visitorPassCents / 100),
-      countsForGeneral: lan.countsForGeneral,
-      program: programToText(lan.program),
-      tournaments: lan.tournaments.map((t) => ({ game: t.game, format: t.format, price: t.priceCents == null ? "" : String(t.priceCents / 100), capacity: String(t.capacity), day: t.day ?? "" })),
-    };
-    const done = lan.status === "DONE";
-    const missing = lan.tournaments.filter((t) => t.registrations.some((r) => r.status === "PAID") && !t.results.length).length;
-    return (
-      <div className="grid gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <Link href="/admin?s=lan" className="text-[13px]">← Tous les événements</Link>
-          <Link href={`/lan?e=${lan.slug}`} className="text-[13px]">Voir la page publique →</Link>
-        </div>
-        {isAdmin && <LanEditor key={lan.id} initial={form} games={games} />}
-        <section className="card">
-          <div className="card-head"><span className="card-title">Résultats · saisie arbitre</span><span className="card-meta">{done ? "Validés et publiés" : "Inscriptions payées, du 1er au 8e"}</span></div>
-          {lan.tournaments.length === 0 && <p className="px-[18px] py-4 text-sm text-grey">Ajoutez d’abord des tournois.</p>}
-          {lan.tournaments.map((t) => (
-            <LanResultsEditor
-              key={t.id}
-              tournamentId={t.id}
-              title={getGame(t.game)?.name ?? t.game}
-              entries={t.registrations.filter((r) => r.status === "PAID").map((r) => ({ id: r.id, name: r.name }))}
-              initial={t.results.map((r) => t.registrations.find((x) => x.name === r.name)?.id ?? "")}
-              locked={done}
-            />
-          ))}
-          {isAdmin && !done && lan.tournaments.length > 0 && (
-            <ValidateLanResults lanId={lan.id} slug={lan.slug} disabledReason={missing ? `${missing} tournoi(s) sans classement` : undefined} />
-          )}
-        </section>
-      </div>
-    );
-  }
+  if (lan) return <LanManage lan={lan} mode={isAdmin ? "admin" : "arbitre"} back={{ href: "/admin?s=lan", label: "Tous les événements" }} />;
   const lans = await listLans(true);
   return (
     <section className="card">
@@ -704,8 +652,8 @@ async function LanSection({ id, isAdmin }: { id?: string; isAdmin: boolean }) {
             <tbody>
               {lans.map((l) => (
                 <tr key={l.id} className="border-t border-surface-2">
-                  <td className="px-[18px] py-2.5"><Link href={`/admin?s=lan&id=${l.slug}`} className="font-semibold text-ink">{l.name}</Link><div className="text-xs text-grey">{l.organizer} · {l.place}</div></td>
-                  <td className="px-[18px] py-2.5 text-silver">{lanDates(l.startsAt, l.endsAt)}</td>
+                  <td className="px-[18px] py-2.5"><Link href={`/admin?s=lan&id=${l.slug}`} className="font-semibold text-ink">{l.name}</Link><div className="text-xs text-grey">{l.organizer} · {l.place} · {l.region === "FR" ? "Métropole" : "Réunion"}</div>{l.resultsSubmittedAt && l.status !== "DONE" && <div className="mt-1"><Badge tone="yellow">Résultats envoyés · à valider</Badge></div>}</td>
+                  <td className="px-[18px] py-2.5 text-silver">{lanDates(l.startsAt, l.endsAt, l.region)}</td>
                   <td className="px-[18px] py-2.5"><Badge tone={LAN_STATUS[l.status].tone}>{LAN_STATUS[l.status].label}</Badge></td>
                   <td className="px-[18px] py-2.5 text-silver">{l.tournaments.map((t) => getGame(t.game)?.short ?? t.game).join(" · ") || "—"}</td>
                   <td className="px-[18px] py-2.5 font-mono">{l.tournaments.reduce((a, t) => a + t._count.registrations, 0)}{l.tournaments.some((t) => t.priceCents != null) ? <span className="text-grey"> · dès {euros(Math.min(...l.tournaments.filter((t) => t.priceCents != null).map((t) => t.priceCents!)))}</span> : null}</td>
@@ -743,7 +691,7 @@ async function PlayoffsSection() {
               {all.map((m) => (
                 <div key={m.round} className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-2 pt-2.5 text-sm">
                   <span><strong>{m.label}</strong> · {m.sides[0].name} vs {m.sides[1].name} <span className="text-xs text-grey">· {m.state}</span></span>
-                  {m.state === "Programmé" && m.when ? <MatchDate matchId={m.id!} label={m.label} value={reunionInput(new Date(m.when))} /> : <Link href={`/match?m=${m.id}`} className="text-[13px]">Match Center →</Link>}
+                  {m.state === "Programmé" && m.when ? <MatchDate matchId={m.id!} label={m.label} value={toLocalInput(new Date(m.when), "Indian/Reunion")} /> : <Link href={`/match?m=${m.id}`} className="text-[13px]">Match Center →</Link>}
                 </div>
               ))}
             </div>

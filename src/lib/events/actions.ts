@@ -7,6 +7,15 @@ import { EVENT_FORMATS } from "@/lib/data/content";
 import { ensureNextEvent } from "./queries";
 import { lobbyScale } from "./results";
 import { lobbyPoints } from "@/lib/rules/scales";
+import { dayIn, regionOf, REGIONS, tzOf, zonedDate, type RegionCode } from "@/lib/rules/regions";
+
+/** Région d'un participant : celle du joueur (solo) ou de la structure du roster. */
+async function entityRegion(entityId: string): Promise<RegionCode> {
+  const r = await db.roster.findUnique({ where: { id: entityId }, select: { structure: { select: { region: true } } } });
+  if (r) return regionOf(r.structure.region);
+  const u = await db.user.findUnique({ where: { id: entityId }, select: { region: true } });
+  return regionOf(u?.region);
+}
 
 export type EventResult = { ok: true; message?: string } | { ok: false; errors: Record<string, string> };
 const fail = (m: string): EventResult => ({ ok: false, errors: { _: m } });
@@ -17,12 +26,14 @@ export async function registerEventAction(input: { game: LobbyGame; rosterId?: s
   const v = await getViewer();
   if (!v) return fail("Connectez-vous pour vous inscrire.");
   if (!(input.game in EVENT_FORMATS)) return fail("Jeu inconnu.");
-  const ev = await ensureNextEvent(input.game);
+  // Chaque région a ses propres RDV : on s'inscrit à celui de la région du joueur ou de la structure.
+  const region = input.rosterId ? await entityRegion(input.rosterId) : v.region;
+  const ev = await ensureNextEvent(input.game, region);
   if (ev.status !== "OPEN") return fail("Les inscriptions sont fermées.");
-  // Inscriptions jusqu'au jeudi précédent, 23:59.
-  const deadline = new Date(ev.date.getTime() - 2 * 86_400_000);
-  deadline.setHours(23, 59, 59, 0);
-  if (new Date() > deadline) return fail("Les inscriptions sont closes (jeudi précédent, 23:59).");
+  // Inscriptions jusqu'au jeudi précédent, 23:59 (heure locale de la région).
+  const tz = tzOf(region);
+  const deadline = zonedDate(dayIn(new Date(ev.date.getTime() - 2 * 86_400_000), tz), "23:59:59", tz);
+  if (new Date() > deadline) return fail(`Les inscriptions sont closes (jeudi précédent, 23:59, ${REGIONS[region].hourLabel}).`);
   const count = await db.eventEntry.count({ where: { eventId: ev.id } });
   if (count >= ev.capacity) return fail("Complet : plus aucune place disponible.");
   const solo = EVENT_FORMATS[input.game].size === 1;
@@ -56,7 +67,7 @@ export async function registerEventAction(input: { game: LobbyGame; rosterId?: s
 export async function unregisterEventAction(input: { game: LobbyGame; entityId: string }): Promise<EventResult> {
   const v = await getViewer();
   if (!v) return fail("Session expirée.");
-  const ev = await ensureNextEvent(input.game);
+  const ev = await ensureNextEvent(input.game, await entityRegion(input.entityId));
   const entry = await db.eventEntry.findUnique({ where: { eventId_entityId: { eventId: ev.id, entityId: input.entityId } } });
   if (!entry) return fail("Inscription introuvable.");
   let allowed = entry.entityId === v.id;

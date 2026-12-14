@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { CHALLENGE_GAMES } from "@/lib/data/games";
 import { rankingRows } from "@/lib/rankings/queries";
+import { REGION_CODES } from "@/lib/rules/regions";
 import { eventResults } from "@/lib/events/results";
 import { electMvp, matchPlayers } from "@/lib/players";
 import { readGames } from "@/lib/rules/series";
@@ -69,8 +70,10 @@ async function progress(userId: string): Promise<Record<string, number>> {
 
   let division1 = 0;
   for (const g of CHALLENGE_GAMES) {
-    const rows = await rankingRows(g.id, entityIds);
-    if (rows.length >= 8 && rows.some((r) => r.isMe && r.division === 1 && !r.inPlacement)) division1 = 1;
+    for (const region of REGION_CODES) {
+      const rows = await rankingRows(g.id, entityIds, new Date(), region);
+      if (rows.length >= 8 && rows.some((r) => r.isMe && r.division === 1 && !r.inPlacement)) division1 = 1;
+    }
   }
   const qualified = seeds.some((s) => (s.rows as { entityId: string }[]).some((r) => entityIds.includes(r.entityId)));
 

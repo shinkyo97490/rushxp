@@ -108,6 +108,7 @@ export function Header({
   const staffLinks = [
     ...(role === "admin" ? [{ href: "/admin", label: "Admin" }] : []),
     ...(isStaff(role) ? [{ href: "/arbitrage", label: "Arbitrage" }] : []),
+    ...(viewer?.organizer ? [{ href: "/organisateur", label: "Espace organisateur" }] : []),
   ];
 
   return (
@@ -174,6 +175,11 @@ export function Header({
               <span className="sr-only">
                 Notifications, {viewer.unreadNotifications} non lue(s)
               </span>
+            </Link>
+          )}
+          {viewer?.organizer && (
+            <Link href="/organisateur" className="btn btn-tertiary !hidden !min-h-[38px] !px-3 !text-sm lg:!inline-flex">
+              Organisateur
             </Link>
           )}
           {isStaff(role) && (
